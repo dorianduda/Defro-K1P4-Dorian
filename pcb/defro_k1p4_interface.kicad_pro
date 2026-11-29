@@ -1,0 +1,22 @@
+{
+  "meta": {
+    "filename": "defro_k1p4_interface.kicad_pro",
+    "version": 1
+  },
+  "project": {
+    "files": [
+      "defro_k1p4_interface.kicad_sch",
+      "defro_k1p4_interface.kicad_pcb"
+    ]
+  },
+  "pcbnew": {
+    "last_paths": {
+      "gencad": "",
+      "idf": "",
+      "netlist": "",
+      "plot": "",
+      "pos": "",
+      "vrml": ""
+    }
+  }
+}

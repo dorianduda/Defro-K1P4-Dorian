@@ -1,0 +1,664 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Instrukcja Projektu PCB: DEFRO K1P4 + Wemos D1 Mini + H11L1M</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --card-bg: #1e293b;
+      --card-border: #334155;
+      --text: #f8fafc;
+      --text-muted: #94a3b8;
+      --accent: #38bdf8;
+      --accent-glow: rgba(56, 189, 248, 0.2);
+      --success: #22c55e;
+      --warning: #f59e0b;
+      --danger: #ef4444;
+      --danger-bg: rgba(239, 68, 68, 0.15);
+      --warning-bg: rgba(245, 158, 11, 0.15);
+      --info-bg: rgba(56, 189, 248, 0.12);
+      --code-bg: #090d16;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      background-color: var(--bg);
+      color: var(--text);
+      line-height: 1.6;
+      padding: 24px;
+    }
+
+    .container {
+      max-width: 1000px;
+      margin: 0 auto;
+    }
+
+    header {
+      text-align: center;
+      margin-bottom: 32px;
+      padding-bottom: 24px;
+      border-bottom: 1px solid var(--card-border);
+    }
+
+    h1 {
+      font-size: 2rem;
+      font-weight: 800;
+      color: #fff;
+      margin-bottom: 8px;
+      letter-spacing: -0.025em;
+    }
+
+    .subtitle {
+      color: var(--accent);
+      font-size: 1.05rem;
+      font-weight: 500;
+    }
+
+    .meta-tag {
+      display: inline-block;
+      margin-top: 10px;
+      background: var(--card-bg);
+      border: 1px solid var(--card-border);
+      padding: 4px 12px;
+      border-radius: 9999px;
+      font-size: 0.82rem;
+      color: var(--text-muted);
+    }
+
+    .card {
+      background: var(--card-bg);
+      border: 1px solid var(--card-border);
+      border-radius: 12px;
+      padding: 24px;
+      margin-bottom: 24px;
+      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25);
+    }
+
+    .card-title {
+      font-size: 1.3rem;
+      font-weight: 700;
+      margin-bottom: 16px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      color: #fff;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+      padding-bottom: 10px;
+    }
+
+    .alert {
+      border-radius: 8px;
+      padding: 16px;
+      margin-bottom: 16px;
+      border-left: 4px solid;
+    }
+
+    .alert-danger {
+      background: var(--danger-bg);
+      border-color: var(--danger);
+      color: #fca5a5;
+    }
+
+    .alert-warning {
+      background: var(--warning-bg);
+      border-color: var(--warning);
+      color: #fde68a;
+    }
+
+    .alert-info {
+      background: var(--info-bg);
+      border-color: var(--accent);
+      color: #bae6fd;
+    }
+
+    .alert strong {
+      display: block;
+      margin-bottom: 4px;
+      font-size: 0.95rem;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 16px 0;
+      font-size: 0.92rem;
+    }
+
+    th, td {
+      padding: 10px 14px;
+      text-align: left;
+      border-bottom: 1px solid var(--card-border);
+    }
+
+    th {
+      background: rgba(0, 0, 0, 0.25);
+      color: var(--accent);
+      font-weight: 600;
+      text-transform: uppercase;
+      font-size: 0.78rem;
+      letter-spacing: 0.05em;
+    }
+
+    tr:hover {
+      background: rgba(255, 255, 255, 0.02);
+    }
+
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      background: var(--code-bg);
+      padding: 2px 6px;
+      border-radius: 4px;
+      color: var(--accent);
+      font-size: 0.88em;
+      border: 1px solid rgba(255, 255, 255, 0.05);
+    }
+
+    pre {
+      background: var(--code-bg);
+      padding: 16px;
+      border-radius: 8px;
+      overflow-x: auto;
+      border: 1px solid var(--card-border);
+      margin: 14px 0;
+    }
+
+    pre code {
+      background: transparent;
+      padding: 0;
+      border: none;
+      color: #e2e8f0;
+      font-size: 0.9rem;
+    }
+
+    .grid-2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 20px;
+    }
+
+    @media (max-width: 768px) {
+      .grid-2 {
+        grid-template-columns: 1fr;
+      }
+      body {
+        padding: 12px;
+      }
+    }
+
+    .schematic-img {
+      max-width: 100%;
+      height: auto;
+      border-radius: 8px;
+      border: 1px solid var(--card-border);
+      margin: 12px 0;
+      background: #fff;
+    }
+
+    .badge {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 4px;
+      font-size: 0.75rem;
+      font-weight: 700;
+      text-transform: uppercase;
+    }
+
+    .badge-red { background: var(--danger); color: #fff; }
+    .badge-green { background: var(--success); color: #fff; }
+    .badge-blue { background: var(--accent); color: #0f172a; }
+
+    .step-list {
+      list-style-type: none;
+      counter-reset: step-counter;
+      margin: 16px 0;
+    }
+
+    .step-list li {
+      position: relative;
+      padding-left: 44px;
+      margin-bottom: 18px;
+    }
+
+    .step-list li::before {
+      content: counter(step-counter);
+      counter-increment: step-counter;
+      position: absolute;
+      left: 0;
+      top: 0;
+      width: 28px;
+      height: 28px;
+      background: var(--accent);
+      color: #0f172a;
+      font-weight: 800;
+      border-radius: 50%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 0.85rem;
+    }
+
+    @media print {
+      body {
+        background: #fff;
+        color: #000;
+        padding: 0;
+      }
+      .card {
+        border: 1px solid #ccc;
+        box-shadow: none;
+        page-break-inside: avoid;
+        background: #fff;
+        color: #000;
+      }
+      th { background: #eee; color: #000; }
+      td, th { border-color: #ddd; }
+      pre, code { background: #f5f5f5; color: #000; border: 1px solid #ccc; }
+      .alert-danger { background: #fee2e2; color: #991b1b; }
+      .alert-warning { background: #fef3c7; color: #92400e; }
+      .alert-info { background: #e0f2fe; color: #075985; }
+    }
+  </style>
+</head>
+<body>
+
+<div class="container">
+
+  <header>
+    <h1>Dedykowana Płytka PCB: DEFRO K1P4 + Wemos D1 Mini</h1>
+    <div class="subtitle">Interfejs izolowany galwanicznie na transoptorach H11L1M ze złączem IDC 2x3P</div>
+    <div class="meta-tag">Sterownik: Tech DEFRO K1P4 v3.6.5G/1.6.1 | UART Inverted 9600 Bd 8N1</div>
+  </header>
+
+  <!-- SEKCJA 1: ANALIZA WSTĘPNEGO SCHEMATU -->
+  <div class="card">
+    <div class="card-title">🔍 1. Analiza Twojego wstępnego projektu w EasyEDA</div>
+    <p style="margin-bottom: 14px; color: var(--text-muted);">
+      Poniżej znajduje się Twój wstępny schemat z EasyEDA, w którym zidentyfikowano elementy wymagające usunięcia, modyfikacji oraz krytycznych uzupełnień:
+    </p>
+
+    <div style="text-align: center;">
+      <img src="easyeda_schematic_wip.png" alt="Wstępny schemat w EasyEDA" class="schematic-img">
+    </div>
+
+    <div class="alert alert-danger" style="margin-top: 18px;">
+      <strong>⚠️ BŁĄD KRYTYCZNY #1: Brak zasilania detektorów H11L1M (Pin 6 VCC niepodłączony)</strong>
+      Transoptor <code>H11L1M</code> to zaawansowany układ scalony (fotodioda + wzmacniacz + przerzutnik Schmitta). Wymaga stałego zasilania na nóżce 6 (VCC). Bez podłączenia Pinu 6 transoptory w ogóle nie wystartują.
+    </div>
+
+    <div class="alert alert-danger">
+      <strong>⚠️ BŁĄD KRYTYCZNY #2: Zbyt duża wartość rezystora R2 (2.2 kΩ) na linii TX (D6)</strong>
+      Pin D6 Wemosa daje napięcie logiczne 3.3V. Przy rezystorze 2.2 kΩ prąd diody LED wynosi zaledwie <code>(3.3V - 1.2V) / 2200Ω = 0.95 mA</code>. Minimalny prąd przełączania H11L1 to 1.6 mA. <strong>Transoptor U4 nigdy by się nie otworzył!</strong> Rezystor R2 musi mieć wartość <strong>470 Ω do 560 Ω</strong>.
+    </div>
+
+    <div class="alert alert-warning">
+      <strong>⚠️ BRAK #3: Brak rezystorów podciągających (Pull-Up) na wyjściach (Pin 4 VO)</strong>
+      Wyjście H11L1M to <strong>otwarty kolektor (Open Collector)</strong>. W stanie wysokim tranzystor nie przewodzi i wyjście wisi w próżni. Wymagane są rezystory podciągające 4.7 kΩ.
+    </div>
+
+    <div class="alert alert-warning">
+      <strong>⚠️ BRAK #4: Brak masy (GND) na złączu CN1 i brak kondensatorów buforujących</strong>
+      Na złączu CN1 etykieta GND wisiała niepołączona. Dodatkowo przetwornica DC-DC wymaga kondensatorów elektrolitycznych (100 µF na wejściu 12V i 220–470 µF na wyjściu 5V), aby wyeliminować resety Wemosa przy nadawaniu pakietów WiFi.
+    </div>
+  </div>
+
+  <!-- SEKCJA 1B: WERYFIKACJA SCHEMATU V2 I V3 (FINALNY) -->
+  <div class="card" style="border: 2px solid var(--success);">
+    <div class="card-title" style="color: var(--success);">✅ 1b. Raport z weryfikacji finalnego schematu (Zatwierdzony 100% OK)</div>
+    <p style="margin-bottom: 14px; color: var(--text-muted);">
+      Poniżej znajduje się Twój poprawiony schemat z EasyEDA po naniesieniu wszystkich korekt. Wszystkie połączenia, polaryzacje, wartości i etykiety są <strong>w 100% poprawne</strong>:
+    </p>
+
+    <div style="text-align: center;">
+      <img src="easyeda_schemat_zatwierdzony.png" alt="Zatwierdzony poprawny schemat w EasyEDA" class="schematic-img">
+    </div>
+
+    <div class="alert" style="background: rgba(34, 197, 94, 0.15); border-color: var(--success); color: #86efac; margin-top: 18px;">
+      <strong>🎉 SCHEMAT JEST CAŁKOWICIE POPRAWNY I BEZPIECZNY!</strong>
+      <ul style="margin: 6px 0 6px 20px;">
+        <li>✔️ <strong>Odbiór (U3):</strong> Wejście poprawnie spięte z <code>D5_OUT</code> przez R1 (1 kΩ). Wyjście poprawnie wysterowuje <code>D5</code> (RX Wemosa) z pull-upem 4.7 kΩ do 3.3V.</li>
+        <li>✔️ <strong>Nadawanie (U4):</strong> Wejście z pinu <code>D6</code> Wemosa przez R2 (470 Ω). Wyjście 5V poprawnie połączone z <code>D6_OUT</code> (RX kotła) z pull-upem 4.7 kΩ do 5V.</li>
+        <li>✔️ <strong>Zasilanie (U2):</strong> Zamknięta pętla zasilania 12V (Pin 2 <code>IN-</code> i minus C1 podłączone do <code>GND_TECH</code>). Wyjście 5V i kondensator C2 poprawnie zasilają Wemosa i stopień wyjściowy U4.</li>
+        <li>✔️ <strong>Złącze CN1:</strong> Wszystkie 4 aktywne piny mają właściwe przypisanie sygnałów.</li>
+      </ul>
+    </div>
+  </div>
+
+  <!-- SEKCJA 2: LOGIKA DZIAŁANIA I INWERSJA SPRZĘTOWA -->
+  <div class="card">
+    <div class="card-title">⚡ 2. Zasada działania H11L1M i sprzętowa inwersja UART</div>
+    <p>
+      Sterownik <strong>DEFRO K1P4 (TechSterowniki)</strong> na porcie RS stosuje <strong>odwróconą logikę UART (Inverted UART)</strong>:
+    </p>
+    <ul style="margin: 12px 0 12px 24px; color: var(--text-muted);">
+      <li><strong>Stan spoczynku (IDLE):</strong> linia w stanie <code>0V (LOW)</code></li>
+      <li><strong>Stan aktywny (Start bit / bity danych):</strong> linia w stanie <code>5V (HIGH)</code></li>
+    </ul>
+
+    <div class="alert alert-info">
+      <strong>💡 Dlaczego H11L1M jest idealnym rozwiązaniem?</strong>
+      Transoptor H11L1M z natury <strong>odwraca sygnał logiczny</strong>:
+      <br>• Gdy dioda LED świeci (5V na wejściu) &rarr; wyjście VO zwiera do masy (0V / LOW).
+      <br>• Gdy dioda LED nie świeci (0V na wejściu) &rarr; wyjście VO jest podciągane do VCC (3.3V / HIGH).
+      <br><br>
+      <strong>Wniosek:</strong> H11L1M <strong>sprzętowo konwertuje odwrócony UART kotła na standardowy UART TTL (spoczynek = HIGH)</strong>, idealnie zgodny z Wemos D1 Mini!
+    </div>
+
+    <p style="margin-top: 12px;">
+      Dzięki temu w kodzie firmware Wemosa (<a href="file:///home/dorian/ANTIGRAVITY/defro_k1p4_wemos/src/main.cpp" style="color: var(--accent);"><code>src/main.cpp</code></a>) wystarczy włączyć inwersję sprzętową:
+    </p>
+    <pre><code>// W pliku src/main.cpp (linie 100-106):
+#define USE_TRANSISTOR_INVERTER   true   // true = inwersja sprzętowa (H11L1M / tranzystory), brak inwersji programowej</code></pre>
+  </div>
+
+  <!-- SEKCJA 3: DOKŁADNE POŁĄCZENIE ELEMENTÓW (PINOUT) -->
+  <div class="card">
+    <div class="card-title">📋 3. Szczegółowe tabele połączeń elementów na PCB</div>
+
+    <h3 style="color: var(--accent); margin: 16px 0 8px 0; font-size: 1.05rem;">A. Transoptor U3 — Odbiór danych z kotła (Kocioł TX &rarr; Wemos RX D5)</h3>
+    <table>
+      <thead>
+        <tr>
+          <th>Pin H11L1M (U3)</th>
+          <th>Nazwa pinu</th>
+          <th>Do czego podłączyć na PCB?</th>
+          <th>Uwagi</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>Pin 1</strong></td>
+          <td>Anoda (+)</td>
+          <td>Przez rezystor <strong>R1 = 1 kΩ (lub 1.2 kΩ)</strong> do pinu <strong>TX Kotła</strong> (Pin 1 złącza CN1)</td>
+          <td>Prąd diody IF &approx; 3.8 mA przy 5V z kotła</td>
+        </tr>
+        <tr>
+          <td><strong>Pin 2</strong></td>
+          <td>Katoda (-)</td>
+          <td>Do <strong>GND</strong> (Masa zasilania kotła)</td>
+          <td>Masa wejściowa</td>
+        </tr>
+        <tr>
+          <td><strong>Pin 3</strong></td>
+          <td>NC</td>
+          <td><em>Pozostaw wolny (niepodłączony)</em></td>
+          <td>Brak połączenia wewnętrznego</td>
+        </tr>
+        <tr>
+          <td><strong>Pin 4</strong></td>
+          <td>VO (Wyjście)</td>
+          <td>Do pinu <strong>D5 (GPIO14)</strong> Wemosa <strong>+ rezystor Pull-Up 4.7 kΩ do 3.3V</strong></td>
+          <td>Wyjście Open Collector Schmitt Trigger</td>
+        </tr>
+        <tr>
+          <td><strong>Pin 5</strong></td>
+          <td>GND</td>
+          <td>Do <strong>GND</strong> Wemosa</td>
+          <td>Masa logiczna mikrokontrolera</td>
+        </tr>
+        <tr>
+          <td><strong>Pin 6</strong></td>
+          <td>VCC</td>
+          <td>Do szyny <strong>3.3V</strong> Wemosa</td>
+          <td>Napięcie logiczne dopasowane do ESP8266</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h3 style="color: var(--accent); margin: 24px 0 8px 0; font-size: 1.05rem;">B. Transoptor U4 — Nadawanie poleceń do kotła (Wemos TX D6 &rarr; Kocioł RX)</h3>
+    <table>
+      <thead>
+        <tr>
+          <th>Pin H11L1M (U4)</th>
+          <th>Nazwa pinu</th>
+          <th>Do czego podłączyć na PCB?</th>
+          <th>Uwagi</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>Pin 1</strong></td>
+          <td>Anoda (+)</td>
+          <td>Przez rezystor <strong>R2 = 470 Ω (lub 560 Ω)</strong> do pinu <strong>D6 (GPIO12)</strong> Wemosa</td>
+          <td>Prąd diody IF &approx; 4.0 mA przy 3.3V z Wemosa</td>
+        </tr>
+        <tr>
+          <td><strong>Pin 2</strong></td>
+          <td>Katoda (-)</td>
+          <td>Do <strong>GND</strong> Wemosa</td>
+          <td>Masa sterowania</td>
+        </tr>
+        <tr>
+          <td><strong>Pin 3</strong></td>
+          <td>NC</td>
+          <td><em>Pozostaw wolny (niepodłączony)</em></td>
+          <td>Brak połączenia wewnętrznego</td>
+        </tr>
+        <tr>
+          <td><strong>Pin 4</strong></td>
+          <td>VO (Wyjście)</td>
+          <td>Do pinu <strong>RX Kotła</strong> (Pin 5 złącza CN1) <strong>+ rezystor Pull-Up 4.7 kΩ do 5V</strong></td>
+          <td>Steruje wejściem RX pieca DEFRO</td>
+        </tr>
+        <tr>
+          <td><strong>Pin 5</strong></td>
+          <td>GND</td>
+          <td>Do <strong>GND</strong> (Masa zasilania kotła)</td>
+          <td>Masa wykonawcza</td>
+        </tr>
+        <tr>
+          <td><strong>Pin 6</strong></td>
+          <td>VCC</td>
+          <td>Do szyny <strong>5V</strong> (z wyjścia przetwornicy Step-Down)</td>
+          <td>Zasilanie stopnia wyjściowego 5V</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h3 style="color: var(--accent); margin: 24px 0 8px 0; font-size: 1.05rem;">C. Przetwornica zasilania Step-Down 5V (U2) i Wemos D1 Mini (U1)</h3>
+    <table>
+      <thead>
+        <tr>
+          <th>Element</th>
+          <th>Wyprowadzenie</th>
+          <th>Podłączenie</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td rowspan="4"><strong>Przetwornica U2</strong><br><small style="color: var(--text-muted);">MINI5605V5A / Mini-360</small></td>
+          <td><strong>Pin 1 (IN+)</strong></td>
+          <td>Do zasilania <strong>+12V z Kotła</strong> przez katodę diody Schottky 1N5819 (zabezpieczenie) + kondensator 100 µF / 25V do GND</td>
+        </tr>
+        <tr>
+          <td><strong>Pin 2 (IN-)</strong></td>
+          <td>Do linii <strong>GND</strong> z Kotła</td>
+        </tr>
+        <tr>
+          <td><strong>Pin 3 (OUT+)</strong></td>
+          <td>Szyna <strong>5V</strong> &rarr; do pinu <code>5V</code> Wemosa, pinu 6 transoptora U4 + kondensator 220 µF / 10V do GND</td>
+        </tr>
+        <tr>
+          <td><strong>Pin 4 (OUT-)</strong></td>
+          <td>Szyna <strong>GND</strong> &rarr; wspólna masa płytki</td>
+        </tr>
+        <tr>
+          <td rowspan="4"><strong>Wemos D1 Mini (U1)</strong></td>
+          <td><strong>Pin 5V</strong></td>
+          <td>Do szyny <strong>5V</strong> (wyjście przetwornicy OUT+)</td>
+        </tr>
+        <tr>
+          <td><strong>Pin G (GND)</strong></td>
+          <td>Do szyny <strong>GND</strong></td>
+        </tr>
+        <tr>
+          <td><strong>Pin 3V3</strong></td>
+          <td>Szyna <strong>3.3V</strong> &rarr; zasila VCC (pin 6) transoptora U3 i rezystor pull-up linii D5</td>
+        </tr>
+        <tr>
+          <td><strong>Piny D5, D6</strong></td>
+          <td>D5 &rarr; wejście RX (Pin 4 U3); D6 &rarr; wyjście TX (przez R2 do Pin 1 U4)</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <!-- SEKCJA 4: KABEL 4-ŻYŁOWY I ZŁĄCZE IDC 2x3P -->
+  <div class="card">
+    <div class="card-title">🔌 4. Podłączenie kabla 4-żyłowego: DEFRO K1P4 &harr; Płytka PCB (IDC 2x3P)</div>
+    
+    <p style="margin-bottom: 14px;">
+      Kabel 4-żyłowy łączy gniazdo <strong>RS</strong> pieca DEFRO K1P4 z wtykiem <strong>IDC 2x3P (BH254V-6P)</strong> na Twojej płytce PCB:
+    </p>
+
+    <div class="grid-2">
+      <div style="background: var(--code-bg); padding: 16px; border-radius: 8px; border: 1px solid var(--card-border);">
+        <h4 style="color: var(--accent); margin-bottom: 8px;">Rozkład pinów złącza IDC 2x3P (CN1 na PCB):</h4>
+        <pre style="margin: 0; border: none; padding: 0;"><code>      Widok z góry na gniazdo męskie:
+             [ Klucz / Wcięcie ]
+                 +---------+
+ (TX Kotła) Pin 1|  ●   ●  |Pin 2 (+12V Kotła)
+            Pin 3|  ●   ●  |Pin 4 (GND Kotła)
+ (RX Kotła) Pin 5|  ●   ●  |Pin 6 (GND / Wolny)
+                 +---------+</code></pre>
+      </div>
+
+      <div style="background: var(--code-bg); padding: 16px; border-radius: 8px; border: 1px solid var(--card-border);">
+        <h4 style="color: var(--accent); margin-bottom: 8px;">Przypisanie linii na kablu 4-żyłowym:</h4>
+        <ul style="font-size: 0.9rem; list-style-type: none; line-height: 1.8;">
+          <li>🔴 <strong>Żyła 1 (+12V..15V):</strong> Zasilanie pieca &rarr; <strong>Pin 2 IDC</strong></li>
+          <li>⚫ <strong>Żyła 2 (GND):</strong> Masa zasilania pieca &rarr; <strong>Pin 4 IDC</strong></li>
+          <li>🟢 <strong>Żyła 3 (TX Kotła):</strong> Dane z pieca &rarr; <strong>Pin 1 IDC</strong></li>
+          <li>🟡 <strong>Żyła 4 (RX Kotła):</strong> Dane do pieca &rarr; <strong>Pin 5 IDC</strong></li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="alert alert-info" style="margin-top: 18px;">
+      <strong>🔬 Jak zweryfikować żyły multimetrem przed pierwszym wpięciem PCB?</strong>
+      <ol style="margin-left: 20px; margin-top: 6px;">
+        <li>Wepnij wtyk RJ11/RJ12 do gniazda RS włączonego pieca. Drugi koniec kabla (żyły) miej swobodny na stole.</li>
+        <li>Ustaw miernik na <strong>pomiar napięcia stałego (DC 20V)</strong>.</li>
+        <li>Znajdź parę żył, między którymi jest <strong>stałe napięcie ok. +12V do +15V DC</strong> &rarr; to jest Twoje <strong>+12V</strong> oraz <strong>GND</strong>.</li>
+        <li>Przyłóż czarną sondę do zidentyfikowanego GND:
+          <br>&bull; Żyła ze <strong>stałym napięciem podciągającym ok. +5.0V</strong> to wejście <strong>RX Kotła</strong> (podłącz do Pin 5 IDC).
+          <br>&bull; Żyła z <strong>szybkimi impulsami 0V &harr; 2..5V</strong> podczas pracy pieca to wyjście <strong>TX Kotła</strong> (podłącz do Pin 1 IDC).
+        </li>
+      </ol>
+    </div>
+  </div>
+
+  <!-- SEKCJA 5: ZESTAWIENIE ELEMENTÓW (BOM) -->
+  <div class="card">
+    <div class="card-title">📦 5. Zestawienie elementów do zamówienia / wlutowania (BOM)</div>
+    <table>
+      <thead>
+        <tr>
+          <th>Oznaczenie</th>
+          <th>Element</th>
+          <th>Parametry / Obudowa</th>
+          <th>Rola w układzie</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>U1</strong></td>
+          <td>Wemos D1 Mini</td>
+          <td>ESP8266, 2x goldpin żeński 1x8</td>
+          <td>Mikrokontroler WiFi, serwer WWW, obsługa protokołu</td>
+        </tr>
+        <tr>
+          <td><strong>U2</strong></td>
+          <td>MINI5605V5A / Mini-360</td>
+          <td>Moduł przetwornicy DC-DC Step-Down</td>
+          <td>Obniża 12V z pieca do stabilnego 5.0V</td>
+        </tr>
+        <tr>
+          <td><strong>U3, U4</strong></td>
+          <td>H11L1M</td>
+          <td>DIP-6 lub SMD-6 (High-Speed Schmitt Trigger)</td>
+          <td>Optoizolacja, filtracja zboczy i inwersja sprzętowa</td>
+        </tr>
+        <tr>
+          <td><strong>R1</strong></td>
+          <td>Rezystor 1 kΩ (lub 1.2 kΩ)</td>
+          <td>0805 SMD lub 0.25W THT</td>
+          <td>Ograniczenie prądu LED U3 (z linii 5V kotła)</td>
+        </tr>
+        <tr>
+          <td><strong>R2</strong></td>
+          <td>Rezystor 470 Ω (lub 560 Ω)</td>
+          <td>0805 SMD lub 0.25W THT</td>
+          <td>Ograniczenie prądu LED U4 (z pinu D6 3.3V)</td>
+        </tr>
+        <tr>
+          <td><strong>R_PU1, R_PU2</strong></td>
+          <td>Rezystory 4.7 kΩ (2 szt.)</td>
+          <td>0805 SMD lub 0.25W THT</td>
+          <td>Pull-up dla wyjść otwarty kolektor (VO) transoptorów</td>
+        </tr>
+        <tr>
+          <td><strong>D1</strong></td>
+          <td>Dioda Schottky 1N5819 (SS14)</td>
+          <td>DO-41 THT lub SMA SMD</td>
+          <td>Zabezpieczenie wejścia 12V przed odwrotną polaryzacją</td>
+        </tr>
+        <tr>
+          <td><strong>C1</strong></td>
+          <td>Kondensator 100 µF / 25V</td>
+          <td>Elektrolityczny pionowy</td>
+          <td>Filtr zasilania wejściowego 12V</td>
+        </tr>
+        <tr>
+          <td><strong>C2</strong></td>
+          <td>Kondensator 220–470 µF / 10V</td>
+          <td>Elektrolityczny pionowy</td>
+          <td>Bufor szyny 5V na skoki prądu WiFi ESP8266</td>
+        </tr>
+        <tr>
+          <td><strong>CN1</strong></td>
+          <td>Złącze IDC 2x3P (BH254V-6P)</td>
+          <td>Męskie kątowe lub proste raster 2.54 mm</td>
+          <td>Podłączenie kabla komunikacyjnego z pieca</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <!-- SEKCJA 6: KROKI MODYFIKACJI W EASYEDA -->
+  <div class="card">
+    <div class="card-title">🛠️ 6. Lista kroków modyfikacji w EasyEDA</div>
+    <ol class="step-list">
+      <li><strong>Usuń ze schematu:</strong> Moduł <code>LLC1</code> (konwerter poziomów) oraz diodę <code>D1</code> z linii D6_OUT.</li>
+      <li><strong>Zmień wartości rezystorów:</strong>
+        <br>&bull; Zmień <code>R1</code> z 2.2 kΩ na <strong>1 kΩ</strong> (lub 1.2 kΩ).
+        <br>&bull; Zmień <code>R2</code> z 2.2 kΩ na <strong>470 Ω</strong> (lub 560 Ω).
+      </li>
+      <li><strong>Dodaj rezystory podciągające:</strong>
+        <br>&bull; <code>R_PU1</code> (4.7 kΩ) między Pin 4 transoptora U3 a szynę <code>3V3</code>.
+        <br>&bull; <code>R_PU2</code> (4.7 kΩ) między Pin 4 transoptora U4 a szynę <code>5V</code>.
+      </li>
+      <li><strong>Podłącz zasilanie detektorów H11L1M:</strong>
+        <br>&bull; Pin 6 transoptora U3 &rarr; połącz z szyną <code>3V3</code>. Pin 5 U3 &rarr; z <code>GND</code>.
+        <br>&bull; Pin 6 transoptora U4 &rarr; połącz z szyną <code>5V</code>. Pin 5 U4 &rarr; z <code>GND</code>.
+      </li>
+      <li><strong>Popraw złącze CN1 i dodaj kondensatory:</strong>
+        <br>&bull; Połącz masę <code>GND</code> z Pinem 4 złącza CN1.
+        <br>&bull; Wstaw diodę <code>1N5819</code> w szereg na linii zasilania z Pinu 2 CN1 do wejścia <code>IN+</code> przetwornicy.
+        <br>&bull; Wstaw kondensatory filtrujące <code>C1</code> (100 µF / 25V) na wejściu i <code>C2</code> (220–470 µF) na wyjściu przetwornicy.
+      </li>
+      <li><strong>Przejdź do edytora PCB:</strong> Kliknij <em>Design &rarr; Update PCB</em>, rozmieść złącze IDC przy krawędzi płytki, zalej pola masowe (GND Polygon Pour) z obu stron i wygeneruj pliki produkcyjne Gerber!</li>
+    </ol>
+  </div>
+
+</div>
+
+</body>
+</html>

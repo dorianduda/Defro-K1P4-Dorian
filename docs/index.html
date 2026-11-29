@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>DEFRO K1P4 - Zdalny Panel (Firebase)</title>
+  <style>
+    :root {
+      --primary: #f97316;
+      --bg: #0f172a;
+      --card-bg: #1e293b;
+      --card-border: #334155;
+      --text: #f8fafc;
+      --text-muted: #94a3b8;
+      --success: #22c55e;
+      --danger: #ef4444;
+      --info: #38bdf8;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    body { background: var(--bg); color: var(--text); padding: 16px; min-height: 100vh; }
+    .container { max-width: 900px; margin: 0 auto; }
+    header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 18px; padding-bottom: 12px; border-bottom: 1px solid var(--card-border); flex-wrap: wrap; gap: 10px; }
+    h1 { font-size: 1.4rem; font-weight: 800; }
+    .badge { display: inline-flex; align-items: center; gap: 8px; padding: 6px 14px; border-radius: 999px; font-size: 0.85rem; font-weight: 600; background: rgba(34,197,94,0.15); color: var(--success); border: 1px solid rgba(34,197,94,0.3); }
+    .badge.offline { background: rgba(239,68,68,0.15); color: var(--danger); border-color: rgba(239,68,68,0.3); }
+    .dot { width: 10px; height: 10px; border-radius: 50%; background: currentColor; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; margin-bottom: 16px; }
+    .card { background: var(--card-bg); border: 1px solid var(--card-border); border-radius: 12px; padding: 18px; }
+    .card-title { font-size: 1rem; font-weight: 600; margin-bottom: 12px; color: #fff; }
+    .temp-large { font-size: 2.6rem; font-weight: 800; line-height: 1; margin: 6px 0; }
+    .muted { font-size: 0.85rem; color: var(--text-muted); }
+    .row { display: flex; justify-content: space-between; padding: 8px 0; border-bottom: 1px solid rgba(255,255,255,0.06); font-size: 0.9rem; }
+    .row:last-child { border-bottom: none; }
+    .pill { padding: 2px 8px; border-radius: 999px; font-size: 0.78rem; font-weight: 700; }
+    .pill.on { background: rgba(34,197,94,0.2); color: var(--success); }
+    .pill.off { background: rgba(148,163,184,0.15); color: var(--text-muted); }
+    input, select { width: 100%; height: 38px; background: #0f172a; border: 1px solid var(--card-border); border-radius: 6px; color: #fff; padding: 0 10px; font-size: 0.92rem; }
+    label { display: block; font-size: 0.82rem; color: var(--text-muted); margin-bottom: 5px; }
+    .btn { background: var(--primary); color: #fff; border: none; border-radius: 8px; padding: 10px 16px; font-weight: 600; cursor: pointer; font-size: 0.9rem; }
+    .btn:hover { opacity: 0.92; }
+    .toast { margin-top: 10px; padding: 10px; border-radius: 8px; font-size: 0.85rem; display: none; }
+    .toast.ok { display: block; background: rgba(34,197,94,0.15); color: var(--success); border: 1px solid rgba(34,197,94,0.3); }
+    .toast.err { display: block; background: rgba(239,68,68,0.15); color: var(--danger); border: 1px solid rgba(239,68,68,0.3); }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div>
+        <h1>🔥 DEFRO K1P4 &bull; Zdalny Panel</h1>
+        <div class="muted">Sterowanie przez internet (Firebase Realtime Database)</div>
+      </div>
+      <div id="connBadge" class="badge offline">
+        <span class="dot"></span>
+        <span id="connText">Brak konfiguracji Firebase</span>
+      </div>
+    </header>
+
+    <div class="card" style="margin-bottom: 16px;">
+      <div class="card-title">🔑 Połączenie z Twoją bazą Firebase</div>
+      <div class="grid" style="margin-bottom: 10px;">
+        <div>
+          <label for="fbUrl">Firebase RTDB URL:</label>
+          <input type="text" id="fbUrl" placeholder="https://twoj-projekt-default-rtdb.europe-west1.firebasedatabase.app">
+        </div>
+        <div>
+          <label for="fbAuth">Firebase Secret / Token (opcjonalnie):</label>
+          <input type="password" id="fbAuth" placeholder="opcjonalny klucz bazy">
+        </div>
+      </div>
+      <button class="btn" onclick="saveConfig()">💾 Połącz i zapisz w przeglądarce</button>
+    </div>
+
+    <div class="grid">
+      <div class="card">
+        <div class="card-title">🌡️ Kocioł C.O.</div>
+        <div class="temp-large" style="color: #ef4444;"><span id="tCo">--</span> <span style="font-size:1.2rem;color:var(--text-muted)">°C</span></div>
+        <div class="muted">Zadana: <strong id="tCoSet" style="color:#fff">--</strong> °C</div>
+        <div class="row" style="margin-top:10px;"><span>Podajnik</span><span id="pPodajnik" class="pill off">--</span></div>
+        <div class="row"><span>Nadmuch</span><span id="pNadmuch" class="pill off">--</span></div>
+        <div class="row"><span>Spaliny</span><strong id="tSpaliny">-- °C</strong></div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">🚿 C.W.U. &amp; Zawór 1</div>
+        <div class="temp-large" style="color: #06b6d4;"><span id="tCwu">--</span> <span style="font-size:1.2rem;color:var(--text-muted)">°C</span></div>
+        <div class="muted">Zadana CWU: <strong id="tCwuSet" style="color:#fff">--</strong> °C</div>
+        <div class="row" style="margin-top:10px;"><span>Zawór 1</span><strong id="tValve">-- °C</strong></div>
+        <div class="row"><span>Pompa C.O. / C.W.U.</span><strong id="pPumps">-- / --</strong></div>
+        <div class="row"><span>Tryb pomp</span><strong id="tModeName">--</strong></div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">📶 Czujnik Pokojowy BLE</div>
+        <div class="temp-large" style="color: var(--info);"><span id="tBle">--</span> <span style="font-size:1.2rem;color:var(--text-muted)">°C</span></div>
+        <div class="muted">Wilgotność: <strong id="hBle" style="color:#fff">--</strong> %</div>
+        <div class="row" style="margin-top:10px;"><span>Bateria</span><strong id="bBle">-- %</strong></div>
+        <div class="row"><span>Sygnał RSSI</span><strong id="rBle">-- dBm</strong></div>
+        <div class="row"><span>Ostatnia aktualizacja</span><strong id="lastUpd">--</strong></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-title">🎛️ Zdalna zmiana nastaw</div>
+      <div class="grid">
+        <div>
+          <label for="inCo">Zadana C.O. (40–85 °C)</label>
+          <input type="number" id="inCo" min="40" max="85" value="55">
+        </div>
+        <div>
+          <label for="inCwu">Zadana C.W.U. (30–70 °C)</label>
+          <input type="number" id="inCwu" min="30" max="70" value="45">
+        </div>
+        <div>
+          <label for="inValve">Zadana Zaworu 1 (15–85 °C)</label>
+          <input type="number" id="inValve" min="15" max="85" value="38">
+        </div>
+        <div>
+          <label for="inMode">Tryb pomp</label>
+          <select id="inMode">
+            <option value="0">0 - Ogrzewanie domu</option>
+            <option value="1">1 - Priorytet C.W.U.</option>
+            <option value="2">2 - Pompy równoległe</option>
+            <option value="3">3 - Tryb letni</option>
+          </select>
+        </div>
+      </div>
+      <button class="btn" onclick="sendCommand()">🚀 Wyślij nastawy do kotła</button>
+      <div id="cmdToast" class="toast"></div>
+    </div>
+  </div>
+
+  <script>
+    let cfg = { url: localStorage.getItem('fb_url') || '', auth: localStorage.getItem('fb_auth') || '' };
+    document.getElementById('fbUrl').value = cfg.url;
+    document.getElementById('fbAuth').value = cfg.auth;
+    let formInit = false;
+
+    function endpoint(path) {
+      let u = cfg.url.trim().replace(/\/+$/, '');
+      return u + path + (cfg.auth ? ('?auth=' + encodeURIComponent(cfg.auth)) : '');
+    }
+
+    function saveConfig() {
+      cfg.url = document.getElementById('fbUrl').value.trim();
+      cfg.auth = document.getElementById('fbAuth').value.trim();
+      localStorage.setItem('fb_url', cfg.url);
+      localStorage.setItem('fb_auth', cfg.auth);
+      poll();
+    }
+
+    async function poll() {
+      if (!cfg.url) return;
+      try {
+        const res = await fetch(endpoint('/status.json'));
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const d = await res.json();
+        if (!d) throw new Error('Brak danych w bazie');
+
+        const b = document.getElementById('connBadge');
+        b.className = d.connected ? 'badge' : 'badge offline';
+        document.getElementById('connText').innerText = d.connected
+          ? `ONLINE (${d.stan_sterownika_nazwa || 'Połączono'})`
+          : 'Kocioł OFFLINE (dane z chmury)';
+
+        document.getElementById('tCo').innerText = (d.temp_co ?? 0).toFixed(1);
+        document.getElementById('tCoSet').innerText = Math.round(d.temp_co_set ?? 0);
+        document.getElementById('tSpaliny').innerText = (d.temp_spalin ?? 0).toFixed(1) + ' °C';
+        document.getElementById('pPodajnik').className = 'pill ' + (d.podajnik ? 'on' : 'off');
+        document.getElementById('pPodajnik').innerText = d.podajnik ? 'PRACA' : 'STOP';
+        document.getElementById('pNadmuch').className = 'pill ' + (d.nadmuch_praca ? 'on' : 'off');
+        document.getElementById('pNadmuch').innerText = d.nadmuch_praca ? `${d.nadmuch}%` : 'STOP';
+
+        document.getElementById('tCwu').innerText = (d.temp_cwu ?? 0).toFixed(1);
+        document.getElementById('tCwuSet').innerText = Math.round(d.temp_cwu_set ?? 0);
+        document.getElementById('tValve').innerText = (d.temp_zawor1 ?? 0).toFixed(1) + ' °C';
+        document.getElementById('pPumps').innerText = (d.pompa_co ? 'ON' : 'OFF') + ' / ' + (d.pompa_cwu ? 'ON' : 'OFF');
+        document.getElementById('tModeName').innerText = d.tryb_pomp_nazwa || '--';
+
+        document.getElementById('tBle').innerText = d.ble_connected ? (d.ble_temp ?? 0).toFixed(1) : '--';
+        document.getElementById('hBle').innerText = d.ble_connected ? (d.ble_hum ?? '--') : '--';
+        document.getElementById('bBle').innerText = d.ble_connected ? ((d.ble_bat ?? '--') + ' %') : '--';
+        document.getElementById('rBle').innerText = (d.ble_connected && d.ble_rssi < 0) ? (d.ble_rssi + ' dBm') : '--';
+        document.getElementById('lastUpd').innerText = new Date().toLocaleTimeString();
+
+        if (!formInit && d.temp_co_set > 20) {
+          document.getElementById('inCo').value = Math.round(d.temp_co_set);
+          document.getElementById('inCwu').value = Math.round(d.temp_cwu_set);
+          if (d.temp_zawor1_set > 10) document.getElementById('inValve').value = Math.round(d.temp_zawor1_set);
+          document.getElementById('inMode').value = d.tryb_pomp ?? 0;
+          formInit = true;
+        }
+      } catch (e) {
+        document.getElementById('connBadge').className = 'badge offline';
+        document.getElementById('connText').innerText = 'Błąd połączenia z Firebase';
+      }
+    }
+
+    async function sendCommand() {
+      const toast = document.getElementById('cmdToast');
+      if (!cfg.url) {
+        toast.className = 'toast err';
+        toast.innerText = 'Najpierw wpisz adres URL bazy Firebase!';
+        return;
+      }
+      const seq = Math.floor(Date.now() / 1000);
+      const payload = {
+        seq,
+        temp_co: parseInt(document.getElementById('inCo').value, 10),
+        temp_cwu: parseInt(document.getElementById('inCwu').value, 10),
+        temp_zawor1: parseInt(document.getElementById('inValve').value, 10),
+        mode: parseInt(document.getElementById('inMode').value, 10)
+      };
+      try {
+        const res = await fetch(endpoint('/cmd.json'), {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        toast.className = 'toast ok';
+        toast.innerText = `Rozkaz #${seq} wysłany do Firebase! Kocioł odbierze go w ciągu ~5 s.`;
+      } catch (e) {
+        toast.className = 'toast err';
+        toast.innerText = 'Błąd wysyłania do Firebase: ' + e.message;
+      }
+    }
+
+    setInterval(poll, 3500);
+    poll();
+  </script>
+</body>
+</html>
