@@ -112,6 +112,11 @@ public:
         }
         int code = http.GET();
         lastHttpCode = code;
+        if (code <= 0) {
+            Serial.printf("[FIREBASE DBG] GET /cmd.json -> %d (%s) | free=%lu B maxAlloc=%lu B\n",
+                          code, http.errorToString(code).c_str(),
+                          (unsigned long)ESP.getFreeHeap(), (unsigned long)ESP.getMaxAllocHeap());
+        }
         String payload = "";
         if (code >= 200 && code < 300) {
             payload = http.getString();

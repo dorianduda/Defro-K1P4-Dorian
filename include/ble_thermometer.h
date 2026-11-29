@@ -447,8 +447,7 @@ public:
         if (stopRequested) {
             stopRequested = false;
             if (isScanning) {
-                NimBLEDevice::getScan()->stop();
-                isScanning = false;
+                stopScan();
                 Serial.println("[BLE] Zatrzymano skanowanie BLE (odebrano ramkę z czujnika)");
             }
         }
@@ -482,8 +481,7 @@ public:
         // 5. Watchdog skanera: jeśli zawiesił się bez wywołania onScanEnd
         if (isScanning) {
             if (now - lastScanStartTime >= (activeScanDurationSec + 4) * 1000) {
-                isScanning = false;
-                NimBLEDevice::getScan()->stop();
+                stopScan();
                 consecutiveScanErrors++;
                 Serial.printf("[BLE WARN] Timeout skanowania bez onScanEnd (próba %u/3)\n", consecutiveScanErrors);
                 if (consecutiveScanErrors >= 3) {

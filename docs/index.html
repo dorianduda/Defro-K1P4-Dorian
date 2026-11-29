@@ -328,6 +328,9 @@
 <script>
   let ghFbUrl = localStorage.getItem("defro_fb_url") || "";
   let ghFbSecret = localStorage.getItem("defro_fb_secret") || "";
+  let ghBleHistory = [];
+  try { ghBleHistory = JSON.parse(localStorage.getItem("defro_ble_hist") || "[]"); } catch(e) { ghBleHistory = []; }
+  let ghLastBlePush = 0;
   function saveGhFbConfig() {
     ghFbUrl = document.getElementById("ghFbUrl").value.trim().replace(/\/+$/, "");
     ghFbSecret = document.getElementById("ghFbSecret").value.trim();
@@ -357,7 +360,22 @@
         b.className = "status-badge";
         bt.innerText = "Połączono z Firebase";
       }
+      if (data && data.ble_has_data && typeof data.ble_temp === "number") {
+        const nowSec = Math.floor(Date.now() / 1000);
+        if (nowSec - ghLastBlePush >= 55) {
+          ghLastBlePush = nowSec;
+          ghBleHistory.push({ t: nowSec, v: data.ble_temp });
+          if (ghBleHistory.length > 1440) ghBleHistory = ghBleHistory.slice(-1440);
+          try { localStorage.setItem("defro_ble_hist", JSON.stringify(ghBleHistory)); } catch(e) {}
+        }
+      }
       return new Response(JSON.stringify(data || {}), { status: 200, headers: {"Content-Type":"application/json"} });
+    }
+    if (url.startsWith("/api/ble/history")) {
+      const m = url.match(/limit=(\d+)/);
+      const limit = m ? parseInt(m[1], 10) : 120;
+      const pts = ghBleHistory.slice(-limit);
+      return new Response(JSON.stringify({ count: pts.length, total: ghBleHistory.length, points: pts }), { status: 200, headers: {"Content-Type":"application/json"} });
     }
     if (url.startsWith("/api/set?") || url.startsWith("/api/ble/config?")) {
       if (!ghFbUrl) throw new Error("Brak URL Firebase");
