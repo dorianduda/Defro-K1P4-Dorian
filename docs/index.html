@@ -375,6 +375,7 @@
           ghBleHistory.push({ t: nowSec, v: data.ble_temp, h: data.ble_hum || 0 });
           if (ghBleHistory.length > 1440) ghBleHistory = ghBleHistory.slice(-1440);
           try { localStorage.setItem("defro_ble_hist", JSON.stringify(ghBleHistory)); } catch(e) {}
+          if (typeof fetchBleHistory === "function") setTimeout(fetchBleHistory, 50);
         }
       }
       return new Response(JSON.stringify(data || {}), { status: 200, headers: {"Content-Type":"application/json"} });
@@ -383,7 +384,14 @@
       const m = url.match(/limit=(\d+)/);
       const limit = m ? parseInt(m[1], 10) : 120;
       const pts = ghBleHistory.slice(-limit);
-      return new Response(JSON.stringify({ now: Math.floor(Date.now() / 1000), count: pts.length, total: ghBleHistory.length, points: pts }), { status: 200, headers: {"Content-Type":"application/json"} });
+      return new Response(JSON.stringify({
+        now: Math.floor(Date.now() / 1000),
+        total: ghBleHistory.length,
+        capacity: 1440,
+        t: pts.map(p => p.t),
+        v: pts.map(p => p.v),
+        h: pts.map(p => p.h || 0)
+      }), { status: 200, headers: {"Content-Type":"application/json"} });
     }
     if (url.startsWith("/api/set?") || url.startsWith("/api/ble/config?")) {
       if (!ghFbUrl) throw new Error("Brak URL Firebase");
