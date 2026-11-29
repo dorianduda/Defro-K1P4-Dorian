@@ -368,7 +368,7 @@
         b.className = "status-badge";
         bt.innerText = "Połączono z Firebase";
       }
-      if (data && data.ble_has_data && typeof data.ble_temp === "number") {
+      if (data && data.ble_connected && typeof data.ble_temp === "number") {
         const nowSec = Math.floor(Date.now() / 1000);
         if (nowSec - ghLastBlePush >= 55) {
           ghLastBlePush = nowSec;
