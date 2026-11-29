@@ -335,6 +335,10 @@ public:
         if (!isScanning) return;
         NimBLEDevice::getScan()->stop();
         isScanning = false;
+        if (NimBLEDevice::isInitialized()) {
+            NimBLEDevice::deinit(true);
+            Serial.printf("[BLE] Zwolniono stos NimBLE po skanowaniu (wolny RAM: %lu B)\n", (unsigned long)ESP.getFreeHeap());
+        }
     }
 
     bool getIsScanning() const {
