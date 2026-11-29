@@ -359,7 +359,7 @@
       }
       return new Response(JSON.stringify(data || {}), { status: 200, headers: {"Content-Type":"application/json"} });
     }
-    if (url.startsWith("/api/set?")) {
+    if (url.startsWith("/api/set?") || url.startsWith("/api/ble/config?")) {
       if (!ghFbUrl) throw new Error("Brak URL Firebase");
       const params = new URLSearchParams(url.split("?")[1]);
       const cmd = { seq: Date.now() };
