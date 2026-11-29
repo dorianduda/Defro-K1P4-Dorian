@@ -835,6 +835,15 @@ String applySetParams(THasArg hasArg, TGetArg getArg) {
     if (bleRescanNeeded && boilerSettings.bleEnabled) {
         bleSensor.scheduleImmediateScan(15);
     }
+    if (hasArg("ble_scan") && getArg("ble_scan") == "1") {
+        if (!boilerSettings.bleEnabled) {
+            boilerSettings.bleEnabled = true;
+            bleSensor.setEnabled(true);
+            hasChange = true;
+        }
+        bleSensor.scheduleImmediateScan(15);
+        Serial.println("[BLE] Zdalne wymuszenie skanowania BLE (ble_scan=1)");
+    }
 
     // 9. Konfiguracja WiFi STA oraz chmury Firebase (ESP32-C3)
     bool wifiStaChanged = false;
@@ -1910,7 +1919,7 @@ void loop() {
             WiFi.begin(boilerSettings.wifiSsid, boilerSettings.wifiPass);
         }
     }
-    if (!otaInProgress && firebaseSync.isEnabled() && WiFi.status() == WL_CONNECTED && ESP.getFreeHeap() >= 22000) {
+    if (!otaInProgress && firebaseSync.isEnabled() && WiFi.status() == WL_CONNECTED && !bleSensor.getIsScanning() && ESP.getFreeHeap() >= 50000) {
         uint32_t nowMs = millis();
         if (firebaseSync.shouldPollCmd(nowMs)) {
             String cmdJson;
