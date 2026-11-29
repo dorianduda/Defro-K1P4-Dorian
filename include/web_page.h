@@ -28,7 +28,15 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
     }
     * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
     body { background-color: var(--bg); color: var(--text); padding: 16px; min-height: 100vh; }
-    .container { max-width: 900px; margin: 0 auto; }
+    .container { max-width: 1440px; width: 100%; margin: 0 auto; }
+    @media (max-width: 640px) {
+      body { padding: 10px 8px; }
+      header { flex-direction: column; align-items: flex-start !important; gap: 10px; }
+      .grid { grid-template-columns: 1fr !important; gap: 12px !important; }
+      .card { padding: 14px !important; }
+      .temp-val { font-size: 2.2rem !important; }
+      .btn-submit { width: 100% !important; }
+    }
     header {
       display: flex;
       justify-content: space-between;
