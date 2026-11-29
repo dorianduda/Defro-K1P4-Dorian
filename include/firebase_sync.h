@@ -64,10 +64,10 @@ public:
         esp_task_wdt_reset();
         WiFiClientSecure client;
         client.setInsecure();
-        client.setTimeout(3);
+        client.setTimeout(8);
 
         HTTPClient http;
-        http.setTimeout(3000);
+        http.setTimeout(8000);
         String url = buildEndpoint("/status.json");
         if (!http.begin(client, url)) {
             lastPushOk = false;
@@ -100,10 +100,10 @@ public:
         esp_task_wdt_reset();
         WiFiClientSecure client;
         client.setInsecure();
-        client.setTimeout(3);
+        client.setTimeout(8);
 
         HTTPClient http;
-        http.setTimeout(3000);
+        http.setTimeout(8000);
         String url = buildEndpoint("/cmd.json");
         if (!http.begin(client, url)) {
             lastPollOk = false;
@@ -151,10 +151,10 @@ public:
         esp_task_wdt_reset();
         WiFiClientSecure client;
         client.setInsecure();
-        client.setTimeout(3);
+        client.setTimeout(8);
 
         HTTPClient http;
-        http.setTimeout(3000);
+        http.setTimeout(8000);
         String url = buildEndpoint("/cmd_ack.json");
         if (http.begin(client, url)) {
             http.addHeader("Content-Type", "application/json");

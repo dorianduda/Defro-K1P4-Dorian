@@ -1386,10 +1386,11 @@ void runSystemWatchdogs(uint32_t now) {
     if (now - lastWdtCheck < 5000) return;
     lastWdtCheck = now;
 
-    // 1. Kontrola kondycji punktu dostępowego WiFi SoftAP
+    // 1. Kontrola kondycji punktu dostępowego WiFi SoftAP (lub trybu WIFI_STA)
     wifi_mode_t curMode = WiFi.getMode();
-    bool wifiHealthy = apRunning && (curMode == WIFI_AP || curMode == WIFI_AP_STA) && (WiFi.softAPIP() == AP_IP);
-    if (!wifiHealthy) {
+    bool staOnlyHealthy = (curMode == WIFI_STA) && (WiFi.status() == WL_CONNECTED);
+    bool apHealthy = apRunning && (curMode == WIFI_AP || curMode == WIFI_AP_STA) && (WiFi.softAPIP() == AP_IP);
+    if (!staOnlyHealthy && !apHealthy) {
         recoverWiFiAP();
     } else {
         consecutiveApFailures = 0;
@@ -1633,9 +1634,11 @@ void setup() {
     mqttSync.configure(boilerSettings.mqttEnabled, boilerSettings.mqttHost, boilerSettings.mqttPort,
                        boilerSettings.mqttTls, boilerSettings.mqttUser, boilerSettings.mqttPass,
                        boilerSettings.mqttPrefix);
-    bleSensor.init(boilerSettings.bleMac);
-    bleSensor.setIntervalMin(boilerSettings.bleIntervalMin);
-    bleSensor.setEnabled(boilerSettings.bleEnabled);
+    if (boilerSettings.bleEnabled) {
+        bleSensor.init(boilerSettings.bleMac);
+        bleSensor.setIntervalMin(boilerSettings.bleIntervalMin);
+        bleSensor.setEnabled(true);
+    }
     Serial.printf("[BLE] Zainicjalizowano BLE. Aktywny: %s, filtr MAC: %s, interwał: %d min\n",
                   boilerSettings.bleEnabled ? "TAK" : "NIE",
                   boilerSettings.bleMac[0] ? boilerSettings.bleMac : "(Auto-wykrywanie)",
@@ -1891,6 +1894,14 @@ void loop() {
         runSystemWatchdogs(millis());
     }
     // 7b. Synchronizacja z chmurą Firebase RTDB (gdy podłączony do domowego WiFi)
+    if (!otaInProgress && WiFi.status() == WL_CONNECTED && WiFi.getMode() == WIFI_AP_STA) {
+        dnsServer.stop();
+        WiFi.softAPdisconnect(true);
+        WiFi.mode(WIFI_STA);
+        apRunning = false;
+        Serial.printf("[WIFI] Połączono z '%s' (%s) — wyłączono SoftAP dla oszczędności RAM (free=%lu B)\n",
+                      boilerSettings.wifiSsid, WiFi.localIP().toString().c_str(), (unsigned long)ESP.getFreeHeap());
+    }
     static uint32_t lastStaRetryMs = 0;
     if (!otaInProgress && strlen(boilerSettings.wifiSsid) > 0 && WiFi.status() != WL_CONNECTED) {
         if (millis() - lastStaRetryMs >= 30000UL) {
@@ -1899,7 +1910,7 @@ void loop() {
             WiFi.begin(boilerSettings.wifiSsid, boilerSettings.wifiPass);
         }
     }
-    if (!otaInProgress && firebaseSync.isEnabled() && WiFi.status() == WL_CONNECTED) {
+    if (!otaInProgress && firebaseSync.isEnabled() && WiFi.status() == WL_CONNECTED && ESP.getFreeHeap() >= 22000) {
         uint32_t nowMs = millis();
         if (firebaseSync.shouldPollCmd(nowMs)) {
             String cmdJson;

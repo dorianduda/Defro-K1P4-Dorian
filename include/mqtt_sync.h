@@ -31,10 +31,14 @@ public:
       if (_client.connected()) {
         _client.disconnect();
       }
+      if (!_enabled || !_useTls) {
+        delete _secureClient;
+        _secureClient = nullptr;
+      }
       _lastReconnectAttemptMs = 0;
     }
 
-    _client.setBufferSize(2048);
+    _client.setBufferSize(_enabled ? 2048 : 128);
     _client.setSocketTimeout(3);
     _client.setKeepAlive(30);
     _client.setCallback([this](char* topic, byte* payload, unsigned int length) {
@@ -89,8 +93,11 @@ public:
 private:
   void reconnect() {
     if (_useTls) {
-      _secureClient.setInsecure();
-      _client.setClient(_secureClient);
+      if (!_secureClient) {
+        _secureClient = new WiFiClientSecure();
+      }
+      _secureClient->setInsecure();
+      _client.setClient(*_secureClient);
     } else {
       _client.setClient(_plainClient);
     }
@@ -141,7 +148,7 @@ private:
   char _prefix[33] = "defro_k1p4";
 
   WiFiClient _plainClient;
-  WiFiClientSecure _secureClient;
+  WiFiClientSecure* _secureClient = nullptr;
   PubSubClient _client;
 
   unsigned long _lastReconnectAttemptMs = 0;
