@@ -383,6 +383,27 @@
     if (url.startsWith("/api/ble/history")) {
       const m = url.match(/limit=(\d+)/);
       const limit = m ? parseInt(m[1], 10) : 120;
+      if (ghFbUrl) {
+        try {
+          const authQ = ghFbSecret ? ("auth=" + encodeURIComponent(ghFbSecret) + "&") : "";
+          const hRes = await _origFetch(ghFbUrl + "/history.json?" + authQ + 'orderBy="$key"&limitToLast=' + limit);
+          const hObj = await hRes.json();
+          if (hObj && typeof hObj === "object" && !hObj.error) {
+            const keys = Object.keys(hObj).sort();
+            const pts = keys.map(k => hObj[k]).filter(p => p && typeof p.v === "number" && typeof p.t === "number");
+            if (pts.length > 0) {
+              return new Response(JSON.stringify({
+                now: Math.floor(Date.now() / 1000),
+                total: pts.length,
+                capacity: 1440,
+                t: pts.map(p => Math.floor(p.t / 1000)),
+                v: pts.map(p => p.v),
+                h: pts.map(p => p.h || 0)
+              }), { status: 200, headers: {"Content-Type":"application/json"} });
+            }
+          }
+        } catch(e) {}
+      }
       const pts = ghBleHistory.slice(-limit);
       return new Response(JSON.stringify({
         now: Math.floor(Date.now() / 1000),
@@ -740,7 +761,7 @@
               </label>
               <div style="display: flex; align-items: center; gap: 6px; font-size: 0.85rem; color: var(--text-muted);">
                 Wirtualna temp. w pokoju:
-                <input type="number" id="roomTempInp" value="21.5" step="0.5" min="10" max="35" style="width: 70px; height: 32px; font-size: 0.9rem; text-align: center;"> °C
+                <input type="number" id="roomTempInp" value="21.5" step="0.1" min="10" max="35" style="width: 70px; height: 32px; font-size: 0.9rem; text-align: center;"> °C
               </div>
             </div>
           </div>

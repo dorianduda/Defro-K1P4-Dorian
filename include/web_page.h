@@ -636,7 +636,7 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
               </label>
               <div style="display: flex; align-items: center; gap: 6px; font-size: 0.85rem; color: var(--text-muted);">
                 Wirtualna temp. w pokoju:
-                <input type="number" id="roomTempInp" value="21.5" step="0.5" min="10" max="35" style="width: 70px; height: 32px; font-size: 0.9rem; text-align: center;"> °C
+                <input type="number" id="roomTempInp" value="21.5" step="0.1" min="10" max="35" style="width: 70px; height: 32px; font-size: 0.9rem; text-align: center;"> °C
               </div>
             </div>
           </div>
@@ -841,6 +841,17 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
               <input type="checkbox" id="cloudEnabledCheck">
               <strong>Włącz synchronizację z chmurą Firebase</strong>
             </label>
+            <div style="display: inline-flex; align-items: center; gap: 8px;">
+              <label for="fbHistIntervalInp" style="font-size: 0.82rem; margin: 0;">Zapis historii (wykres 24/7):</label>
+              <select id="fbHistIntervalInp" style="height: 34px; background: #0f172a; border: 1px solid var(--card-border); border-radius: 6px; color: #fff; padding: 0 8px;">
+                <option value="1">Co 1 minutę</option>
+                <option value="5">Co 5 minut</option>
+                <option value="10">Co 10 minut</option>
+                <option value="15">Co 15 minut</option>
+                <option value="30">Co 30 minut</option>
+                <option value="0">Wyłączony</option>
+              </select>
+            </div>
           </div>
           <hr style="border: 0; border-top: 1px solid var(--card-border); margin: 12px 0;">
           <div style="font-size: 0.88rem; font-weight: 600; color: #cbd5e1; margin-bottom: 10px;">📡 Broker MQTT (np. Home Assistant / Mosquitto / HiveMQ)</div>
@@ -1140,6 +1151,7 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
               if (d.wifi_ssid) document.getElementById('wifiSsidInp').value = d.wifi_ssid;
               if (d.fb_url) document.getElementById('fbUrlInp').value = d.fb_url;
               document.getElementById('cloudEnabledCheck').checked = !!d.cloud_enabled;
+              if (typeof d.fb_hist_interval === 'number') document.getElementById('fbHistIntervalInp').value = String(d.fb_hist_interval);
               if (d.mqtt_host) document.getElementById('mqttHostInp').value = d.mqtt_host;
               if (d.mqtt_port) document.getElementById('mqttPortInp').value = d.mqtt_port;
               if (d.mqtt_user) document.getElementById('mqttUserInp').value = d.mqtt_user;
@@ -1900,6 +1912,7 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
       const url = document.getElementById('fbUrlInp').value.trim();
       const sec = document.getElementById('fbSecretInp').value.trim();
       const en = document.getElementById('cloudEnabledCheck').checked ? '1' : '0';
+      const fbHist = document.getElementById('fbHistIntervalInp').value || '1';
       const mHost = document.getElementById('mqttHostInp').value.trim();
       const mPort = document.getElementById('mqttPortInp').value.trim() || '1883';
       const mUser = document.getElementById('mqttUserInp').value.trim();
@@ -1913,7 +1926,7 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
       toast.className = 'toast';
       toast.innerText = 'Zapisywanie ustawień WiFi, chmury Firebase i MQTT...';
 
-      let q = `wifi_ssid=${encodeURIComponent(ssid)}&cloud_enabled=${en}&fb_url=${encodeURIComponent(url)}`;
+      let q = `wifi_ssid=${encodeURIComponent(ssid)}&cloud_enabled=${en}&fb_url=${encodeURIComponent(url)}&fb_hist_interval=${encodeURIComponent(fbHist)}`;
       q += `&mqtt_enabled=${mEn}&mqtt_host=${encodeURIComponent(mHost)}&mqtt_port=${encodeURIComponent(mPort)}&mqtt_tls=${mTls}&mqtt_user=${encodeURIComponent(mUser)}&mqtt_prefix=${encodeURIComponent(mPrefix)}`;
       if (pass.length > 0) q += `&wifi_pass=${encodeURIComponent(pass)}`;
       if (sec.length > 0) q += `&fb_secret=${encodeURIComponent(sec)}`;

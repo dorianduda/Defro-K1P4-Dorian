@@ -88,6 +88,7 @@ struct BoilerSettings {
     bool cloudEnabled = false;      // Włączenie synchronizacji z Firebase RTDB
     char fbUrl[128] = "";           // URL bazy Firebase Realtime Database
     char fbSecret[64] = "";         // Token / Secret Firebase (opcjonalny)
+    uint16_t fbHistIntervalMin = 1; // Interwał zapisu historii do Firebase (min, 0 = wył.)
     bool mqttEnabled = false;       // Włączenie MQTT
     char mqttHost[65] = "";         // Adres brokera MQTT
     uint16_t mqttPort = 1883;       // Port brokera MQTT
@@ -166,9 +167,11 @@ void loadBoilerSettings() {
     parseBool("\"cloudEnabled\"", boilerSettings.cloudEnabled);
     parseStr("\"fbUrl\"", boilerSettings.fbUrl, sizeof(boilerSettings.fbUrl));
     parseStr("\"fbSecret\"", boilerSettings.fbSecret, sizeof(boilerSettings.fbSecret));
+    int tmp = boilerSettings.fbHistIntervalMin;
+    parseVal("\"fbHistIntervalMin\"", tmp); if (tmp >= 0 && tmp <= 1440) boilerSettings.fbHistIntervalMin = (uint16_t)tmp;
     parseBool("\"mqttEnabled\"", boilerSettings.mqttEnabled);
     parseStr("\"mqttHost\"", boilerSettings.mqttHost, sizeof(boilerSettings.mqttHost));
-    int tmp = boilerSettings.mqttPort;
+    tmp = boilerSettings.mqttPort;
     parseVal("\"mqttPort\"", tmp); if (tmp > 0 && tmp <= 65535) boilerSettings.mqttPort = (uint16_t)tmp;
     parseBool("\"mqttTls\"", boilerSettings.mqttTls);
     parseStr("\"mqttUser\"", boilerSettings.mqttUser, sizeof(boilerSettings.mqttUser));
@@ -180,7 +183,7 @@ void saveBoilerSettings() {
     if (!fsReady) return;
     File f = LittleFS.open(BOILER_SETTINGS_FILE, "w");
     if (!f) return;
-    f.printf("{\"czasPodawania\":%d,\"przerwaPodawania\":%d,\"silaNadmuchu\":%d,\"pracaPodtrzymania\":%d,\"przerwaPodtrzymania\":%d,\"wentylatorPraca\":%d,\"wentylatorPrzerwa\":%d,\"histerezaCO\":%d,\"histerezaCWU\":%d,\"tempZalaczeniaPomp\":%d,\"bleMac\":\"%s\",\"bleIntervalMin\":%d,\"bleEnabled\":%s,\"wifiSsid\":\"%s\",\"wifiPass\":\"%s\",\"cloudEnabled\":%s,\"fbUrl\":\"%s\",\"fbSecret\":\"%s\",\"mqttEnabled\":%s,\"mqttHost\":\"%s\",\"mqttPort\":%u,\"mqttTls\":%s,\"mqttUser\":\"%s\",\"mqttPass\":\"%s\",\"mqttPrefix\":\"%s\"}\n",
+    f.printf("{\"czasPodawania\":%d,\"przerwaPodawania\":%d,\"silaNadmuchu\":%d,\"pracaPodtrzymania\":%d,\"przerwaPodtrzymania\":%d,\"wentylatorPraca\":%d,\"wentylatorPrzerwa\":%d,\"histerezaCO\":%d,\"histerezaCWU\":%d,\"tempZalaczeniaPomp\":%d,\"bleMac\":\"%s\",\"bleIntervalMin\":%d,\"bleEnabled\":%s,\"wifiSsid\":\"%s\",\"wifiPass\":\"%s\",\"cloudEnabled\":%s,\"fbUrl\":\"%s\",\"fbSecret\":\"%s\",\"fbHistIntervalMin\":%u,\"mqttEnabled\":%s,\"mqttHost\":\"%s\",\"mqttPort\":%u,\"mqttTls\":%s,\"mqttUser\":\"%s\",\"mqttPass\":\"%s\",\"mqttPrefix\":\"%s\"}\n",
              boilerSettings.czasPodawania,
              boilerSettings.przerwaPodawania,
              boilerSettings.silaNadmuchu,
@@ -199,6 +202,7 @@ void saveBoilerSettings() {
              boilerSettings.cloudEnabled ? "true" : "false",
              boilerSettings.fbUrl,
              boilerSettings.fbSecret,
+             boilerSettings.fbHistIntervalMin,
              boilerSettings.mqttEnabled ? "true" : "false",
              boilerSettings.mqttHost,
              boilerSettings.mqttPort,
@@ -234,7 +238,7 @@ void saveBoilerSettings() {
 // Wybór typu interfejsu sprzętowego:
 // - false: 4-kanałowy konwerter poziomów logicznych 3.3V/5V (nieodwracający) -> programowa inwersja włączona (DOMYŚLNE)
 // - true:  układ na transoptorach H11L1M lub tranzystorach BC547 (sprzętowo odwracający) -> programowa inwersja wyłączona
-#define USE_TRANSISTOR_INVERTER   false
+#define USE_TRANSISTOR_INVERTER   true
 
 #if USE_TRANSISTOR_INVERTER
   #define TECH_SERIAL_INVERT      false
@@ -569,6 +573,7 @@ String buildStatusJson() {
     json += "\"cloud_enabled\":" + String(boilerSettings.cloudEnabled ? "true" : "false") + ",";
     json += "\"fb_connected\":" + String(firebaseSync.isConnected() ? "true" : "false") + ",";
     json += "\"fb_url\":\"" + String(boilerSettings.fbUrl) + "\",";
+    json += "\"fb_hist_interval\":" + String(boilerSettings.fbHistIntervalMin) + ",";
     json += "\"fb_err\":\"" + firebaseSync.getLastError() + "\",";
     json += "\"mqtt_enabled\":" + String(boilerSettings.mqttEnabled ? "true" : "false") + ",";
     json += "\"mqtt_connected\":" + String(mqttSync.isConnected() ? "true" : "false") + ",";
@@ -893,6 +898,13 @@ String applySetParams(THasArg hasArg, TGetArg getArg) {
             boilerSettings.fbSecret[sizeof(boilerSettings.fbSecret) - 1] = '\0';
             hasChange = true;
             fbChanged = true;
+        }
+    }
+    if (hasArg("fb_hist_interval")) {
+        int iv = getArg("fb_hist_interval").toInt();
+        if (iv >= 0 && iv <= 1440 && (uint16_t)iv != boilerSettings.fbHistIntervalMin) {
+            boilerSettings.fbHistIntervalMin = (uint16_t)iv;
+            hasChange = true;
         }
     }
     if (wifiStaChanged) {
@@ -1672,8 +1684,13 @@ void pollTechSerial() {
     }
 #endif
 
+    static uint32_t rawRxCount = 0;
+    static uint32_t lastRawLogMs = 0;
+    static uint8_t lastRawByte = 0;
     while (techSerial.available() > 0) {
         uint8_t b = techSerial.read();
+        rawRxCount++;
+        lastRawByte = b;
 
         // Przekazanie bajtu do analizatora protokołu
         if (parser.processByte(b)) {
@@ -1698,6 +1715,13 @@ void pollTechSerial() {
                 needCmdSend = true;
                 nextCmdSendTime = now + TECH_INTERFRAME_DELAY_MS;
             }
+        }
+    }
+    if (rawRxCount > 0 && (millis() - lastRawLogMs >= 5000UL)) {
+        lastRawLogMs = millis();
+        if (parser.data.frameCount == 0) {
+            Serial.printf("[TECH RAW] Odebrano %lu B (brak poprawnej ramki), ostatni bajt: 0x%02X\n",
+                          (unsigned long)rawRxCount, lastRawByte);
         }
     }
     parser.checkTimeout();
@@ -1964,6 +1988,23 @@ void loop() {
                 stJson = buildStatusJson();
             }
             firebaseSync.pushStatus(stJson);
+        }
+        static uint32_t lastFbHistMs = 0;
+        if (boilerSettings.fbHistIntervalMin > 0) {
+            uint32_t intervalMs = (uint32_t)boilerSettings.fbHistIntervalMin * 60000UL;
+            if (lastFbHistMs == 0 || (millis() - lastFbHistMs >= intervalMs)) {
+                BleSensorData bSnap;
+                float bTemp = -99.9f;
+                {
+                    StateLock lock(200);
+                    bleSensor.getDataCopy(bSnap);
+                    bTemp = parser.data.tempCO;
+                }
+                if (bSnap.isConnected) {
+                    lastFbHistMs = millis();
+                    firebaseSync.pushHistoryPoint(bSnap.temperature, bSnap.humidity, bTemp);
+                }
+            }
         }
     }
     // 7c. Synchronizacja z brokerem MQTT (gdy podłączony do domowego WiFi)

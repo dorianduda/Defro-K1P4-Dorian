@@ -169,6 +169,28 @@ public:
         esp_task_wdt_reset();
     }
 
+    bool pushHistoryPoint(float bleTemp, int bleHum, float boilerTemp) {
+        if (!isEnabled() || WiFi.status() != WL_CONNECTED) return false;
+        esp_task_wdt_reset();
+        WiFiClientSecure client;
+        client.setInsecure();
+        client.setTimeout(8);
+
+        HTTPClient http;
+        http.setTimeout(8000);
+        String url = buildEndpoint("/history.json");
+        if (!http.begin(client, url)) return false;
+
+        http.addHeader("Content-Type", "application/json");
+        String body = "{\"t\":{\".sv\":\"timestamp\"},\"v\":" + String(bleTemp, 1) +
+                      ",\"h\":" + String(bleHum) +
+                      ",\"bt\":" + String(boilerTemp, 1) + "}";
+        int code = http.POST(body);
+        http.end();
+        esp_task_wdt_reset();
+        return (code >= 200 && code < 300);
+    }
+
     bool shouldPush(uint32_t now) {
         if (!isEnabled() || WiFi.status() != WL_CONNECTED) return false;
         if (now - lastPushMs >= 15000) {
@@ -203,6 +225,7 @@ public:
     String getLastError() const { return ""; }
     uint32_t getLastSuccessAgoSec() const { return 0; }
     bool pushStatus(const String&) { return false; }
+    bool pushHistoryPoint(float, int, float) { return false; }
     bool pollCommand(String&, uint32_t&) { return false; }
     void markCommandAcked(uint32_t) {}
     bool shouldPush(uint32_t) { return false; }
