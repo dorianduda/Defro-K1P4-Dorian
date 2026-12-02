@@ -8,7 +8,6 @@
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
 #include <HTTPClient.h>
-#include <esp_task_wdt.h>
 
 class FirebaseSync {
 private:
@@ -61,7 +60,6 @@ public:
     bool pushStatus(const String& statusJson) {
         if (!isEnabled() || WiFi.status() != WL_CONNECTED) return false;
 
-        esp_task_wdt_reset();
         WiFiClientSecure client;
         client.setInsecure();
         client.setTimeout(8);
@@ -78,7 +76,6 @@ public:
         int code = http.PUT(statusJson);
         lastHttpCode = code;
         http.end();
-        esp_task_wdt_reset();
 
         if (code >= 200 && code < 300) {
             lastPushOk = true;
@@ -97,7 +94,6 @@ public:
     bool pollCommand(String& outCmdJson, uint32_t& outSeq) {
         if (!isEnabled() || WiFi.status() != WL_CONNECTED) return false;
 
-        esp_task_wdt_reset();
         WiFiClientSecure client;
         client.setInsecure();
         client.setTimeout(8);
@@ -122,7 +118,6 @@ public:
             payload = http.getString();
         }
         http.end();
-        esp_task_wdt_reset();
 
         if (code < 200 || code >= 300) {
             lastPollOk = false;
@@ -153,25 +148,28 @@ public:
         lastProcessedSeq = seq;
         if (!isEnabled() || WiFi.status() != WL_CONNECTED) return;
 
-        esp_task_wdt_reset();
         WiFiClientSecure client;
         client.setInsecure();
-        client.setTimeout(8);
+        client.setTimeout(5);
 
         HTTPClient http;
-        http.setTimeout(8000);
+        http.setTimeout(5000);
         String url = buildEndpoint("/cmd_ack.json");
         if (http.begin(client, url)) {
             http.addHeader("Content-Type", "application/json");
             http.PUT("{\"seq\":" + String(seq) + ",\"ack\":true}");
             http.end();
         }
-        esp_task_wdt_reset();
+        String cmdUrl = buildEndpoint("/cmd.json");
+        if (http.begin(client, cmdUrl)) {
+            http.addHeader("Content-Type", "application/json");
+            http.PUT("null");
+            http.end();
+        }
     }
 
     bool pushHistoryPoint(float bleTemp, int bleHum, float boilerTemp) {
         if (!isEnabled() || WiFi.status() != WL_CONNECTED) return false;
-        esp_task_wdt_reset();
         WiFiClientSecure client;
         client.setInsecure();
         client.setTimeout(8);
@@ -187,7 +185,6 @@ public:
                       ",\"bt\":" + String(boilerTemp, 1) + "}";
         int code = http.POST(body);
         http.end();
-        esp_task_wdt_reset();
         return (code >= 200 && code < 300);
     }
 

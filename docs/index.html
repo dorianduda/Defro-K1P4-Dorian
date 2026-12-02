@@ -414,6 +414,16 @@
         h: pts.map(p => p.h || 0)
       }), { status: 200, headers: {"Content-Type":"application/json"} });
     }
+    if (url.startsWith("/api/reboot")) {
+      if (!ghFbUrl) throw new Error("Brak URL Firebase");
+      const auth = ghFbSecret ? ("?auth=" + encodeURIComponent(ghFbSecret)) : "";
+      await _origFetch(ghFbUrl + "/cmd.json" + auth, {
+        method: "PUT",
+        headers: {"Content-Type":"application/json"},
+        body: JSON.stringify({ seq: Math.floor(Date.now() / 1000), reboot: 1 })
+      });
+      return new Response(JSON.stringify({success:true, message:"Wysłano polecenie restartu do chmury Firebase"}), { status: 200, headers: {"Content-Type":"application/json"} });
+    }
     if (url.startsWith("/api/ble/scan")) {
       if (!ghFbUrl) throw new Error("Brak URL Firebase");
       const auth = ghFbSecret ? ("?auth=" + encodeURIComponent(ghFbSecret)) : "";

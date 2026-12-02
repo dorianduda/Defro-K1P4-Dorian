@@ -814,6 +814,12 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
           </div>
         </div>
         <form id="cloudForm" onsubmit="event.preventDefault(); submitCloudSettings();">
+          <div style="margin-bottom: 12px;">
+            <label style="display: inline-flex; align-items: center; gap: 8px; cursor: pointer; color: #fff; margin: 0;">
+              <input type="checkbox" id="wifiEnabledCheck" checked>
+              <strong>Włącz połączenie z domowym WiFi (tryb klienta STA)</strong>
+            </label>
+          </div>
           <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; margin-bottom: 12px;">
             <div class="form-group">
               <label for="wifiSsidInp" style="font-size: 0.82rem;">Nazwa domowego WiFi (SSID):</label>
@@ -1145,9 +1151,10 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
               cBadge.className = 'status-badge offline';
               cBadge.style.background = '';
               cBadge.style.color = '';
-              cText.innerText = d.wifi_ssid ? `Łączenie z '${d.wifi_ssid}'...` : 'Tylko lokalny AP (brak WiFi STA)';
+              cText.innerText = (d.wifi_enabled === false) ? 'WiFi STA wyłączone (tylko lokalny AP)' : (d.wifi_ssid ? `Łączenie z '${d.wifi_ssid}'...` : 'Tylko lokalny AP (brak WiFi STA)');
             }
             if (!cloudLoaded) {
+              document.getElementById('wifiEnabledCheck').checked = (d.wifi_enabled !== false);
               if (d.wifi_ssid) document.getElementById('wifiSsidInp').value = d.wifi_ssid;
               if (d.fb_url) document.getElementById('fbUrlInp').value = d.fb_url;
               document.getElementById('cloudEnabledCheck').checked = !!d.cloud_enabled;
@@ -1907,6 +1914,7 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
     })();
 
     async function submitCloudSettings() {
+      const wEn = document.getElementById('wifiEnabledCheck').checked ? '1' : '0';
       const ssid = document.getElementById('wifiSsidInp').value.trim();
       const pass = document.getElementById('wifiPassInp').value;
       const url = document.getElementById('fbUrlInp').value.trim();
@@ -1926,22 +1934,27 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
       toast.className = 'toast';
       toast.innerText = 'Zapisywanie ustawień WiFi, chmury Firebase i MQTT...';
 
-      let q = `wifi_ssid=${encodeURIComponent(ssid)}&cloud_enabled=${en}&fb_url=${encodeURIComponent(url)}&fb_hist_interval=${encodeURIComponent(fbHist)}`;
+      let q = `wifi_enabled=${wEn}&wifi_ssid=${encodeURIComponent(ssid)}&cloud_enabled=${en}&fb_url=${encodeURIComponent(url)}&fb_hist_interval=${encodeURIComponent(fbHist)}`;
       q += `&mqtt_enabled=${mEn}&mqtt_host=${encodeURIComponent(mHost)}&mqtt_port=${encodeURIComponent(mPort)}&mqtt_tls=${mTls}&mqtt_user=${encodeURIComponent(mUser)}&mqtt_prefix=${encodeURIComponent(mPrefix)}`;
       if (pass.length > 0) q += `&wifi_pass=${encodeURIComponent(pass)}`;
       if (sec.length > 0) q += `&fb_secret=${encodeURIComponent(sec)}`;
       if (mPass.length > 0) q += `&mqtt_pass=${encodeURIComponent(mPass)}`;
 
       try {
-        const res = await fetchWithTimeout(`/api/set?${q}`, { method: 'POST' }, 6000);
+        const res = await fetchWithTimeout('/api/set', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: q
+        }, 8000);
         const result = await res.json();
         if (result.success) {
           toast.className = 'toast success';
-          toast.innerText = 'Ustawienia WiFi i Firebase zapisane! Moduł nawiązuje połączenie...';
-          cloudLoaded = true;
+          toast.innerText = 'Ustawienia zapisane w pamięci modułu!';
+          cloudLoaded = false;
           document.getElementById('wifiPassInp').value = '';
           document.getElementById('fbSecretInp').value = '';
           document.getElementById('mqttPassInp').value = '';
+          setTimeout(fetchStatus, 350);
         } else {
           toast.className = 'toast error';
           toast.innerText = 'Błąd zapisu: ' + (result.message || '');

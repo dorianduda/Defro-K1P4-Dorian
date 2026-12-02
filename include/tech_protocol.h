@@ -958,14 +958,6 @@ public:
         outBuf[idx++] = 0x03; outBuf[idx++] = 0x12;
         outBuf[idx++] = (roomSetTimes10 >> 8) & 0xFF; outBuf[idx++] = roomSetTimes10 & 0xFF;
 
-        // 0x0405 = Zadana temperatura pokojowa użytkownika
-        outBuf[idx++] = 0x04; outBuf[idx++] = 0x05;
-        outBuf[idx++] = (roomSetTimes10 >> 8) & 0xFF; outBuf[idx++] = roomSetTimes10 & 0xFF;
-
-        // 0x0406 = Korekta temperatury pokojowej (0)
-        outBuf[idx++] = 0x04; outBuf[idx++] = 0x06;
-        outBuf[idx++] = 0x00; outBuf[idx++] = 0x00;
-
         uint16_t crc = tech_crc16(outBuf, idx);
 
         outBuf[idx++] = TECH_FRAME_FOOTER_1;
