@@ -8,6 +8,7 @@
 
 #include "tech_protocol.h"
 #include "ble_thermometer.h"
+#include "schedule_manager.h"
 
 int main() {
     std::cout << "Testing TechProtocolParser..." << std::endl;
@@ -26,7 +27,7 @@ int main() {
         36   // Valve 1 set 36C
     );
 
-    assert(len == 48);
+    assert(len == 40);
     assert(outBuf[0] == 0x02 && outBuf[1] == 0x26);
     assert(outBuf[2] == 0xFF && outBuf[3] == 0xFA);
     assert(outBuf[4] == 0x02 && outBuf[5] == 0x25); // cancel alarm
@@ -54,7 +55,7 @@ int main() {
         TECH_ADDR_ROOM_REG,
         37  // Valve 1 set 37C
     );
-    assert(lenValveOnly == 40);
+    assert(lenValveOnly == 32);
     // Valve combo is at outBuf[8]
     assert(outBuf[8] == 0x03 && outBuf[9] == 0x67 && outBuf[10] == 0x00 && outBuf[11] == 0x01);
     assert(outBuf[12] == 0x02 && outBuf[13] == 0xF7 && outBuf[14] == 0x00 && outBuf[15] == 37);
@@ -75,7 +76,7 @@ int main() {
         36,
         2 // Pompy równoległe
     );
-    assert(lenWithPumpMode == 52);
+    assert(lenWithPumpMode == 44);
     // 0x0245 at outBuf[24..27]
     assert(outBuf[24] == 0x02 && outBuf[25] == 0x45 && outBuf[26] == 0x00 && outBuf[27] == 0x02);
     expectedCrc = tech_crc16(outBuf, lenWithPumpMode - 4);
@@ -94,7 +95,7 @@ int main() {
         -1,
         3 // Tryb letni
     );
-    assert(lenPumpOnly == 36);
+    assert(lenPumpOnly == 28);
     assert(outBuf[8] == 0x02 && outBuf[9] == 0x45 && outBuf[10] == 0x00 && outBuf[11] == 0x03);
     expectedCrc = tech_crc16(outBuf, lenPumpOnly - 4);
     actualCrc = ((uint16_t)outBuf[lenPumpOnly - 2] << 8) | outBuf[lenPumpOnly - 1];
@@ -112,7 +113,7 @@ int main() {
         35,
         0
     );
-    assert(lenGsm == 52);
+    assert(lenGsm == 44);
     assert(outBuf[0] == 0x02 && outBuf[1] == 0x26);
     assert(outBuf[2] == 0xFF && outBuf[3] == 0xF8); // Target GSM
     expectedCrc = tech_crc16(outBuf, lenGsm - 4);
@@ -262,6 +263,76 @@ int main() {
     assert(stubBle.getIsScanning() == false);
     assert(stubBle.getData().isConnected == false);
     std::cout << "Stub BleThermometer compatibility verified!" << std::endl;
+
+    // 4. Test alarm state detection, sensor faults & AlarmLogger
+    assert(tech_is_alarm_state(0x0002) == false); // Praca
+    assert(tech_is_alarm_state(0x0052) == false); // Nadzor
+    assert(tech_is_alarm_state(0x0009) == true);  // Temperatura nie rosnie
+    assert(tech_is_alarm_state(0x000B) == true);  // A11 Temp CO za duza
+    assert(tech_is_alarm_state(0x0011) == true);  // A17 Nieudane rozpalanie
+    assert(tech_is_alarm_state(0x010C) == true);  // A268 Obie grzalki uszkodzone
+    assert(tech_is_alarm_state(0x0110) == true);  // A272 Brak obrotow
+
+    uint8_t alarmPayload[] = {
+        0x15, 0x7D, 0x03, 0x98, // Temp CO = 92.0C
+        0x15, 0x7C, 0x00, 0x0B  // Stan = 0x000B (A11)
+    };
+    parser.parsePayload(alarmPayload, sizeof(alarmPayload));
+    assert(parser.data.alarmActive == true);
+    assert(parser.data.activeAlarmCode == 11);
+    assert(parser.alarmLogger.getTotalCount() == 1);
+
+    uint8_t clearPayload[] = {
+        0x15, 0x7D, 0x02, 0x58, // Temp CO = 60.0C
+        0x15, 0x7C, 0x00, 0x02  // Stan = 0x0002 (Praca)
+    };
+    parser.parsePayload(clearPayload, sizeof(clearPayload));
+    assert(parser.data.alarmActive == false);
+    assert(parser.data.activeAlarmCode == 0);
+    assert(parser.alarmLogger.getTotalCount() == 1);
+
+    // Fault on CO sensor (0xFFFF -> A10) even when 0x157C == 0x0002
+    uint8_t faultPayload[] = {
+        0x15, 0x7D, 0xFF, 0xFF,
+        0x15, 0x7C, 0x00, 0x02
+    };
+    parser.parsePayload(faultPayload, sizeof(faultPayload));
+    assert(parser.data.sensorFaultCO == true);
+    assert(parser.data.alarmActive == true);
+    assert(parser.data.activeAlarmCode == 10);
+    assert(parser.alarmLogger.getTotalCount() == 2);
+    std::string alarmsJson = parser.getAlarmsJson();
+    assert(alarmsJson.find("\"label\":\"A10\"") != std::string::npos);
+    assert(alarmsJson.find("\"label\":\"A11\"") != std::string::npos);
+    std::cout << "Boiler alarm detection & AlarmLogger verified!" << std::endl;
+
+    // 5. Test Boiler Clock (0x1620 / 0x1621) & ScheduleManager
+    uint8_t clockPayload[] = {
+        0x16, 0x20, 0x15, 0x1E, // 21:30
+        0x16, 0x21, 0x00, 0x04  // Thursday (4)
+    };
+    parser.parsePayload(clockPayload, sizeof(clockPayload));
+    assert(parser.data.boilerHour == 21);
+    assert(parser.data.boilerMinute == 30);
+    assert(parser.data.boilerWday == 4);
+
+    ScheduleManager sched;
+    std::string schedJson = "{\"enabled\":true,\"rules\":[{\"en\":true,\"days\":62,\"start\":390,\"end\":960,\"co\":50,\"v1\":34,\"lbl\":\"Poza domem\"},{\"en\":true,\"days\":127,\"start\":960,\"end\":390,\"co\":60,\"v1\":40,\"lbl\":\"W domu\"}]}";
+    assert(sched.parseJsonPayload(schedJson) == true);
+    assert(sched.scheduleEnabled == true);
+    assert(sched.ruleCount == 2);
+    // Pn-Pt (days=62 = Pn..Pt), 08:00 (480) -> rule 0 (50C / 34C)
+    assert(sched.findActiveRuleIndex(1, 480) == 0);
+    // Sobota (wday=6), 08:00 (480) -> rule 0 skipped (not Pn-Pt), rule 1 overnight active (08:00 >= 390? no, 480 >= 390 and < 960 -> inactive!)
+    assert(sched.findActiveRuleIndex(6, 480) == -1);
+    // Poniedzialek 21:30 (1290) -> rule 1 overnight active (60C / 40C)
+    assert(sched.findActiveRuleIndex(1, 1290) == 1);
+    // Niedziela 05:00 (300) -> rule 1 overnight tail from Saturday (days=127)
+    assert(sched.findActiveRuleIndex(0, 300) == 1);
+    std::string roundTrip = sched.serializeJson();
+    assert(roundTrip.find("\"co\":50") != std::string::npos);
+    assert(roundTrip.find("\"v1\":34") != std::string::npos);
+    std::cout << "Boiler Clock (0x1620/0x1621) & ScheduleManager verified!" << std::endl;
 
     std::cout << "ALL TESTS PASSED SUCCESSFULLY!" << std::endl;
     return 0;

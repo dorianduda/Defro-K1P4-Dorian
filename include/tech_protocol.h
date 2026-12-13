@@ -62,7 +62,12 @@
 #define REG_READ_EXTINGUISH         0x020A  // Wygaszanie (0 = stop, 1 = start)
 #define REG_READ_PUMP_MODE          0x15CD  // Tryb pracy pomp (0: Dom, 1: Bojler, 2: Równoległe, 3: Letni)
 #define REG_READ_ROOM_REG_ACTIVE    0x157F  // Regulator pokojowy TECH włączony w menu kotła (0=nie, 1=tak)
-#define REG_READ_STATE              0x157C  // Stan sterownika (2=praca, 82=nadzór, 9=alarm...)
+#define REG_READ_STATE              0x157C  // Stan sterownika (2=praca, 82=nadzór, 9+=alarmy)
+#define REG_READ_STATE_ALT          0x01F4  // Klasyczny rejestr stanu/alarmu sterownika (TECH 500)
+#define REG_READ_DIAG_16B4          0x16B4  // Rejestr diagnostyczny z ramki GSM K1P4
+#define REG_READ_DIAG_183C          0x183C  // Rejestr diagnostyczny z ramki FFFA/FFF8 K1P4
+#define REG_READ_TIME               0x1620  // Zegar sterownika kotła (HB=godzina 0..23, LB=minuta 0..59)
+#define REG_READ_DAY                0x1621  // Dzień tygodnia sterownika (0=Nd, 1=Pn .. 6=Sb)
 
 // Rejestry ZAPISU (wysyłane do sterownika kotła)
 #define REG_WRITE_CANCEL_ALARM      0x0225  // Kasowanie alarmu (np. błędu braku transmisji)
@@ -139,7 +144,25 @@ struct TechBoilerData {
     // Tryb pracy i stan
     int trybPomp = 0;
     uint16_t stanSterownika = 0;
+    bool hasState157C = false;
     bool regulatorTechWlaczony = false; // Czy piec ma włączony regulator TECH
+
+    // Zegar z kotła (0x1620 / 0x1621)
+    int boilerHour = -1;
+    int boilerMinute = -1;
+    int boilerWday = -1;
+    uint32_t lastBoilerTimeMs = 0;
+
+    // Diagnostyka alarmów i błędów czujników (0xFFFF / 0x7FFF)
+    uint16_t rawReg16B4 = 0;
+    uint16_t rawReg183C = 0;
+    bool sensorFaultCO = false;
+    bool sensorFaultCWU = false;
+    bool sensorFaultPodajnik = false;
+    bool sensorFaultZawor1 = false;
+    bool alarmActive = false;
+    uint16_t activeAlarmCode = 0;
+    uint16_t lastLoggedAlarmCode = 0;
 
     // Diagnostyka połączenia
     uint32_t lastFrameTime = 0;
@@ -147,7 +170,11 @@ struct TechBoilerData {
     uint32_t errorCount = 0;
     uint32_t overflowCount = 0;
     uint32_t lastOverflowMs = 0;
-    String lastRawHex = "";
+#if defined(ESP32)
+    char lastRawHex[408] = "";
+#else
+    char lastRawHex[264] = "";
+#endif
     bool isConnected = false;
     uint16_t lastAddr = 0;
     bool isEthernetPoll = false;
@@ -201,47 +228,271 @@ inline const char* tech_pump_mode_str(int mode) {
     }
 }
 
+// Rozpoznawanie stanów alarmowych w rejestrze 0x157C / 0x01F4 (TECH / Defro K1Pv4)
+inline bool tech_is_alarm_state(uint16_t state) {
+    if (state >= 0x0009 && state <= 0x0019) return true; // A9..A25 (w tym A10, A11, A13, A16, A17, A19, A24)
+    if (state >= 0x001B && state <= 0x001D) return true; // A27..A29 (czujnik podłogi, zwarcie wentylatora, zawór)
+    if (state == 0x0027 || state == 0x0029) return true; // #157C: czujnik podłogi / zaworu uszkodzony
+    if (state == 0x004C || state == 0x004D) return true; // Prealarm ślimaka, błędny wybór wentylatora
+    if (state == 0x0068) return true;                    // Przegrzanie kotła
+    if (state >= 0x00C8) return true;                    // Kody 200+ (A203, A235, A241, A242, A256, A268, A270-A272...)
+    return false;
+}
+
+// Krótki kod alarmu (np. A10, A11, A17, A268, A272)
+inline void tech_alarm_code_str(uint16_t code, char *out, size_t outLen) {
+    if (!out || outLen == 0) return;
+    if (code == 0) {
+        snprintf(out, outLen, "OK");
+    } else if (code == 0x004C) {
+        snprintf(out, outLen, "K-SLIMAK");
+    } else {
+        snprintf(out, outLen, "A%u", (unsigned int)code);
+    }
+}
+
+// Czytelna nazwa alarmu wg słownika TECH 0x157C/0x01F4 oraz Defro K1Pv4
+inline const char* tech_alarm_title_str(uint16_t code) {
+    switch (code) {
+        case 0x0000: return "Brak alarmu";
+        case 0x0009: return "Temperatura CO nie rośnie";
+        case 0x000A: return "Czujnik CO uszkodzony";
+        case 0x000B: return "Temperatura CO za duża";
+        case 0x000C: return "Temperatura CWU za duża";
+        case 0x000D: return "Czujnik CWU uszkodzony";
+        case 0x000E: return "Czujnik podajnika / CO uszkodzony";
+        case 0x000F: return "Zbyt wysoka temperatura podajnika";
+        case 0x0010: return "Ruszt zablokowany (Linak)";
+        case 0x0011: return "Nieudane rozpalanie";
+        case 0x0012: return "Uszkodzony czujnik spalin";
+        case 0x0013: return "Czujnik powrotu uszkodzony";
+        case 0x0014: return "Termik silnika";
+        case 0x0015: return "Brak komunikacji (panel - sterownik)";
+        case 0x0016: return "Brak paliwa";
+        case 0x0017: return "Drzwi / klapa otwarta (kontaktron)";
+        case 0x0018: return "Termik rozwarty (STB)";
+        case 0x0019: return "Nieudana faza przejścia";
+        case 0x001B: return "Uszkodzony czujnik podłogowy";
+        case 0x001C: return "Zwarcie wentylatora";
+        case 0x001D: return "Czujnik zaworu 1 uszkodzony";
+        case 0x0027: return "Czujnik podłogi uszkodzony";
+        case 0x0029: return "Czujnik zaworu uszkodzony";
+        case 0x004C: return "Prealarm ślimaka (podajnika)";
+        case 0x004D: return "Błędny wybór wentylatora";
+        case 0x0068: return "Przegrzanie kotła";
+        case 0x00C8: return "Uszkodzony czujnik sterowania wentylatorem (MOSFET)";
+        case 0x00C9: return "Błąd hallotronu rusztu";
+        case 0x00CA: return "Uszkodzony czujnik pompy dodatkowej";
+        case 0x00CB: return "Temperatura MOSFET za duża";
+        case 0x00CC: return "Alarm sterownika (204)";
+        case 0x00CD: return "Brak komunikacji z zaworem";
+        case 0x00CE: return "Czujnik pogodowy / zewnętrzny uszkodzony";
+        case 0x00CF: return "Zbyt wysoka temperatura podłogówki";
+        case 0x00D0: return "Uszkodzony drugi czujnik bufora";
+        case 0x00D1: return "Uszkodzony czujnik regulatora pokojowego";
+        case 0x00D2: return "Uszkodzony czujnik bufora";
+        case 0x00D3: return "Błąd hallotronu podajnika";
+        case 0x00EB: return "Czujnik zewnętrzny uszkodzony";
+        case 0x00F1: return "Czujnik C1 uszkodzony";
+        case 0x00F2: return "Czujnik C2 uszkodzony";
+        case 0x0100: return "Czujnik zaworu 2 uszkodzony";
+        case 0x010C: return "Obie grzałki uszkodzone";
+        case 0x010E: return "Temperatura MOSFET za duża";
+        case 0x010F: return "Brak podłączenia rusztu";
+        case 0x0110: return "Rozpalanie niemożliwe - brak obrotów turbinki";
+        default:     return "Alarm sterownika kotła";
+    }
+}
+
 // Tekstowy opis stanu sterownika kotła
 inline const char* tech_boiler_state_str(uint16_t state) {
+    if (tech_is_alarm_state(state)) {
+        return tech_alarm_title_str(state);
+    }
     switch (state) {
         case 0x0000: return "Stop / Wyłączony";
-        case 0x0001: return "Rozpalanie";
-        case 0x0002: return "Praca";
+        case 0x0001: return "Test";
+        case 0x0002:
+        case 0x0049: return "Praca";
+        case 0x0003:
+        case 0x0022:
+        case 0x0028:
+        case 0x003A: return "Wygaszanie";
+        case 0x0004:
+        case 0x0005:
+        case 0x0045:
+        case 0x0046:
+        case 0x004A:
+        case 0x004B:
+        case 0x0050: return "Podtrzymanie";
+        case 0x0006:
+        case 0x001E:
+        case 0x0053:
+        case 0x0054:
+        case 0x0055: return "Praca ręczna";
+        case 0x0007:
+        case 0x0008:
+        case 0x002E:
+        case 0x002F: return "Modulacja / Praca";
+        case 0x001A: return "Wygaszony";
+        case 0x001F:
+        case 0x0023:
+        case 0x0024:
+        case 0x002D:
+        case 0x0031:
+        case 0x003F:
+        case 0x0040:
+        case 0x004E:
+        case 0x004F:
+        case 0x005D: return "Rozpalanie";
+        case 0x0020: return "Zasyp";
+        case 0x0021: return "Wyłączony";
+        case 0x0025: return "Oczyszczanie rusztu";
+        case 0x002A: return "Standby / Czuwanie";
+        case 0x002B:
+        case 0x002C:
+        case 0x005E: return "Faza przejścia";
+        case 0x0051: return "Komunikat sterownika";
+        case 0x0052:
         case 0x0082: return "Nadzór / Podtrzymanie";
-        case 0x0003: return "Wygaszanie";
-        case 0x0009: return "Alarm";
-        default: return "Aktywny";
+        case 0x0060: return "Wstrzymanie";
+        default:     return "Aktywny";
     }
 }
 
 // ============================================================================
-// STRUKTURA PRZECHOWUJĄCA HISTORIĘ ZALOGOWANYCH RAMEK (RING BUFFER)
+// REJESTR OSTATNICH 20 ALARMÓW KOTŁA W PAMIĘCI RAM (ZERO ALOKACJI HEAP)
+// ============================================================================
+struct LoggedAlarm {
+    uint32_t id = 0;
+    uint32_t timeMs = 0;
+    uint32_t clearTimeMs = 0;
+    uint16_t code = 0;
+    uint16_t stateRaw = 0;
+    int16_t tempCoTimes10 = -999;
+    bool cleared = false;
+};
+
+class AlarmLogger {
+public:
+    static const size_t CAPACITY = 20;
+    LoggedAlarm entries[CAPACITY];
+    size_t count = 0;
+    size_t head = 0;
+    uint32_t nextId = 1;
+
+    void recordAlarm(uint16_t code, uint16_t stateRaw, float tempCO) {
+        LoggedAlarm &a = entries[head];
+        a.id = nextId++;
+        a.timeMs = millis();
+        a.clearTimeMs = 0;
+        a.code = code;
+        a.stateRaw = stateRaw;
+        a.tempCoTimes10 = (tempCO > -90.0f) ? (int16_t)(tempCO * 10.0f) : -999;
+        a.cleared = false;
+        head = (head + 1) % CAPACITY;
+        if (count < CAPACITY) count++;
+    }
+
+    void markLastCleared() {
+        if (count == 0) return;
+        size_t lastIdx = (head == 0) ? (CAPACITY - 1) : (head - 1);
+        if (!entries[lastIdx].cleared) {
+            entries[lastIdx].cleared = true;
+            entries[lastIdx].clearTimeMs = millis();
+        }
+    }
+
+    void clear() {
+        count = 0;
+        head = 0;
+    }
+
+    uint32_t getTotalCount() const {
+        return nextId - 1;
+    }
+
+    String getAlarmsJson() const {
+        String json;
+        json.reserve(1024);
+        json = "{\"alarms\":[";
+        if (count > 0) {
+            bool first = true;
+            size_t startIdx = (count == CAPACITY) ? head : 0;
+            // Od najnowszego do najstarszego
+            for (size_t offset = count; offset > 0; offset--) {
+                size_t idx = (startIdx + offset - 1) % CAPACITY;
+                const LoggedAlarm &a = entries[idx];
+                char codeBuf[16];
+                tech_alarm_code_str(a.code, codeBuf, sizeof(codeBuf));
+                char item[192];
+                snprintf(item, sizeof(item),
+                         "%s{\"id\":%lu,\"t\":%lu,\"ct\":%lu,\"code\":%u,\"label\":\"%s\",\"title\":\"%s\",\"state_raw\":%u,\"temp_co\":%.1f,\"cleared\":%s}",
+                         first ? "" : ",",
+                         (unsigned long)a.id,
+                         (unsigned long)a.timeMs,
+                         (unsigned long)a.clearTimeMs,
+                         (unsigned int)a.code,
+                         codeBuf,
+                         tech_alarm_title_str(a.code),
+                         (unsigned int)a.stateRaw,
+                         a.tempCoTimes10 > -900 ? (a.tempCoTimes10 / 10.0f) : -99.9f,
+                         a.cleared ? "true" : "false");
+                first = false;
+                json += item;
+            }
+        }
+        json += "]}";
+        return json;
+    }
+};
+
+// ============================================================================
+// STRUKTURA PRZECHOWUJĄCA HISTORIĘ ZALOGOWANYCH RAMEK (RING BUFFER - ZERO HEAP)
 // ============================================================================
 struct LoggedFrame {
     uint32_t id = 0;
     uint32_t timeMs = 0;
     uint16_t addr = 0;
     uint16_t length = 0;
-    String hex = "";
+#if defined(ESP32)
+    static const size_t MAX_HEX = 408;
+#else
+    static const size_t MAX_HEX = 264;
+#endif
+    char hex[MAX_HEX] = "";
 };
 
 class FrameLogger {
 public:
-    static const size_t CAPACITY = 26;
+#if defined(ESP32)
+    static const size_t CAPACITY = 12;
+#else
+    static const size_t CAPACITY = 10;
+#endif
     LoggedFrame frames[CAPACITY];
     size_t count = 0;
     size_t head = 0;
     uint32_t nextId = 1;
 
-    void addFrame(uint16_t addr, uint16_t length, const String &hex) {
+    void addFrame(uint16_t addr, uint16_t length, const char *hexStr) {
         frames[head].id = nextId++;
         frames[head].timeMs = millis();
         frames[head].addr = addr;
         frames[head].length = length;
-        frames[head].hex = hex;
+        if (hexStr) {
+            strncpy(frames[head].hex, hexStr, LoggedFrame::MAX_HEX - 1);
+            frames[head].hex[LoggedFrame::MAX_HEX - 1] = '\0';
+        } else {
+            frames[head].hex[0] = '\0';
+        }
 
         head = (head + 1) % CAPACITY;
         if (count < CAPACITY) count++;
+    }
+
+    void addFrame(uint16_t addr, uint16_t length, const String &hexStr) {
+        addFrame(addr, length, hexStr.c_str());
     }
 
     String getFramesJson(uint32_t sinceId, size_t maxItems = 10) const {
@@ -311,6 +562,18 @@ inline void tech_append_hex(String &out, const uint8_t *data, size_t length) {
     }
 }
 
+inline void tech_format_hex_buf(char *out, size_t outCap, const uint8_t *data, size_t length) {
+    if (!out || outCap == 0) return;
+    static const char HEX_DIGITS[] = "0123456789ABCDEF";
+    size_t pos = 0;
+    for (size_t i = 0; i < length && (pos + 3) < outCap; i++) {
+        out[pos++] = HEX_DIGITS[(data[i] >> 4) & 0x0F];
+        out[pos++] = HEX_DIGITS[data[i] & 0x0F];
+        out[pos++] = ' ';
+    }
+    out[pos] = '\0';
+}
+
 struct LoggedError {
     uint32_t id = 0;
     uint32_t timeMs = 0;
@@ -324,7 +587,11 @@ struct LoggedError {
 
 class ErrorLogger {
 public:
-    static const size_t CAPACITY = 40;
+#if defined(ESP32)
+    static const size_t CAPACITY = 28;
+#else
+    static const size_t CAPACITY = 20;
+#endif
     static const size_t MAX_DUMP = 136;
     LoggedError entries[CAPACITY];
     size_t count = 0;
@@ -414,14 +681,14 @@ public:
         }
     }
 
-    String getErrorsJson(uint32_t sinceId, uint32_t totalErrors, size_t maxItems = 8) const {
+    String getErrorsJson(uint32_t sinceId, uint32_t totalErrors, size_t maxItems = 4) const {
         String json;
-        json.reserve(4608);
+        json.reserve(2400);
         size_t emitted = 0;
         bool hasMore = false;
 
         String items;
-        items.reserve(4200);
+        items.reserve(2048);
 
         size_t startIdx = (count == CAPACITY) ? head : 0;
         for (size_t i = 0; i < count; i++) {
@@ -482,6 +749,10 @@ public:
     TechBoilerData data;
     FrameLogger logger;
     ErrorLogger errorLogger;
+    AlarmLogger alarmLogger;
+    bool seenValidCWU = false;
+    bool seenValidPodajnik = false;
+    bool seenValidZawor1 = false;
 
     TechProtocolParser() {
         bufIndex = 0;
@@ -503,6 +774,47 @@ public:
         errorLogger.clear();
         data.errorCount = 0;
         data.overflowCount = 0;
+    }
+
+    String getAlarmsJson() const {
+        return alarmLogger.getAlarmsJson();
+    }
+
+    void clearAlarms() {
+        alarmLogger.clear();
+        data.lastLoggedAlarmCode = 0;
+    }
+
+    void evaluateAlarms() {
+        uint16_t code = 0;
+        if (tech_is_alarm_state(data.stanSterownika)) {
+            code = data.stanSterownika;
+        } else if (data.sensorFaultCO) {
+            code = 10; // A10: Czujnik CO uszkodzony
+        } else if (data.tempCO >= 90.0f) {
+            code = 11; // A11: Temperatura CO za duża
+        } else if (data.sensorFaultCWU) {
+            code = 13; // A13: Czujnik CWU uszkodzony
+        } else if (data.sensorFaultPodajnik) {
+            code = 14; // Czujnik podajnika uszkodzony
+        } else if (data.sensorFaultZawor1) {
+            code = 29; // A29: Czujnik zaworu 1 uszkodzony
+        }
+
+        data.alarmActive = (code != 0);
+        data.activeAlarmCode = code;
+
+        if (code != data.lastLoggedAlarmCode) {
+            if (data.lastLoggedAlarmCode != 0 && code == 0) {
+                alarmLogger.markLastCleared();
+            } else if (code != 0) {
+                if (data.lastLoggedAlarmCode != 0) {
+                    alarmLogger.markLastCleared();
+                }
+                alarmLogger.recordAlarm(code, data.stanSterownika, data.tempCO);
+            }
+            data.lastLoggedAlarmCode = code;
+        }
     }
 
     // Weryfikacja długości i sumy kontrolnej CRC-16 ramki zaczynającej się pod `frame`
@@ -535,13 +847,19 @@ public:
         // Zawsze zapisuj pełną ramkę (do 136B) do dedykowanego bufora błędów CRC
         errorLogger.addError(errAddr, buf, len, reason, rxOverflow);
 
-        // Równolegle oznacz błąd w bieżącym strumieniu ramek WWW
-        String errHex = "[ERR CRC|";
-        errHex += tech_error_reason_str(reason);
-        errHex += rxOverflow ? "|OV] " : "] ";
+        // Równolegle oznacz błąd w bieżącym strumieniu ramek WWW bez alokacji sterty
+        char errHex[LoggedFrame::MAX_HEX];
+        int hdrLen = snprintf(errHex, sizeof(errHex), "[ERR CRC|%s%s] ",
+                              tech_error_reason_str(reason),
+                              rxOverflow ? "|OV" : "");
+        if (hdrLen < 0) hdrLen = 0;
         size_t dumpLen = (len < ErrorLogger::MAX_DUMP) ? len : ErrorLogger::MAX_DUMP;
-        appendHex(errHex, buf, dumpLen);
-        if (len > dumpLen) errHex += "...";
+        if ((size_t)hdrLen < sizeof(errHex)) {
+            tech_format_hex_buf(errHex + hdrLen, sizeof(errHex) - (size_t)hdrLen, buf, dumpLen);
+        }
+        if (len > dumpLen) {
+            strncat(errHex, "...", sizeof(errHex) - strlen(errHex) - 1);
+        }
         logger.addFrame(errAddr, len, errHex);
     }
 
@@ -566,8 +884,7 @@ public:
                                frame[4] == 0x17 && frame[5] == 0x88 &&
                                frame[6] == 0x00 && frame[7] == 0x00);
 
-        data.lastRawHex = "";
-        appendHex(data.lastRawHex, frame, frameLen);
+        tech_format_hex_buf(data.lastRawHex, sizeof(data.lastRawHex), frame, frameLen);
         logger.addFrame(addr, frameLen, data.lastRawHex);
 
         bufIndex = 0;
@@ -676,6 +993,7 @@ public:
 
             switch (reg) {
                 case REG_READ_TEMP_CO:
+                    data.sensorFaultCO = (val == 0xFFFF || val == 0x7FFF);
                     data.tempCO = tech_parse_temp(val, false);
                     break;
                 case REG_READ_TEMP_CO_SET:
@@ -683,6 +1001,8 @@ public:
                     break;
                 case REG_READ_TEMP_CWU:
                     data.tempCWU = tech_parse_temp(val, false);
+                    if (data.tempCWU > -90.0f) seenValidCWU = true;
+                    data.sensorFaultCWU = seenValidCWU && (val == 0xFFFF || val == 0x7FFF);
                     break;
                 case REG_READ_TEMP_CWU_SET:
                     data.tempCWUSet = tech_parse_temp(val, false);
@@ -695,6 +1015,8 @@ public:
                 case REG_READ_TEMP_PODAJNIK:
                 case REG_READ_TEMP_PODAJNIK_ALT:
                     data.tempPodajnik = tech_parse_temp(val, false);
+                    if (data.tempPodajnik > -90.0f) seenValidPodajnik = true;
+                    data.sensorFaultPodajnik = seenValidPodajnik && (val == 0xFFFF || val == 0x7FFF);
                     break;
                 case REG_READ_TEMP_POWROT:
                 case REG_READ_TEMP_POWROT_ALT:
@@ -715,6 +1037,8 @@ public:
                 case REG_READ_TEMP_ZAWOR1_ALT:
                     if (currentValveAddr != 0x0000) {
                         data.tempZawor1 = tech_parse_temp(val, false);
+                        if (data.tempZawor1 > -90.0f) seenValidZawor1 = true;
+                        data.sensorFaultZawor1 = seenValidZawor1 && (val == 0xFFFF || val == 0x7FFF);
                         data.hasValveData = true;
                     }
                     break;
@@ -822,12 +1146,40 @@ public:
                     data.regulatorTechWlaczony = (val > 0);
                     break;
                 case REG_READ_STATE:
+                    data.hasState157C = true;
                     data.stanSterownika = val;
+                    break;
+                case REG_READ_STATE_ALT:
+                    if (!data.hasState157C) {
+                        data.stanSterownika = val;
+                    }
+                    break;
+                case REG_READ_DIAG_16B4:
+                    data.rawReg16B4 = val;
+                    break;
+                case REG_READ_DIAG_183C:
+                    data.rawReg183C = val;
+                    break;
+                case REG_READ_TIME: {
+                    uint8_t h = (val >> 8) & 0xFF;
+                    uint8_t m = val & 0xFF;
+                    if (h <= 23 && m <= 59) {
+                        data.boilerHour = (int)h;
+                        data.boilerMinute = (int)m;
+                        data.lastBoilerTimeMs = millis();
+                    }
+                    break;
+                }
+                case REG_READ_DAY:
+                    if (val <= 6) {
+                        data.boilerWday = (int)val;
+                    }
                     break;
                 default:
                     break;
             }
         }
+        evaluateAlarms();
     }
 
     String getFramesJson(uint32_t sinceId, size_t maxItems = 10) const {

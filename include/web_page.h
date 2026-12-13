@@ -328,6 +328,104 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
       letter-spacing: 0.3px;
     }
 
+    .alarm-banner {
+      display: none;
+      background: linear-gradient(135deg, rgba(127, 29, 29, 0.92), rgba(153, 27, 27, 0.85));
+      border: 1px solid #ef4444;
+      border-radius: 12px;
+      padding: 14px 18px;
+      margin-bottom: 18px;
+      box-shadow: 0 6px 20px rgba(239, 68, 68, 0.25);
+    }
+    .alarm-banner.show { display: block; }
+    .alarm-code-pill {
+      display: inline-block;
+      background: #ef4444;
+      color: #fff;
+      font-weight: 800;
+      font-size: 0.82rem;
+      padding: 3px 10px;
+      border-radius: 999px;
+      letter-spacing: 0.4px;
+    }
+    .alarm-hist-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      padding: 8px 10px;
+      background: #0f172a;
+      border-left: 3px solid #ef4444;
+      border-radius: 6px;
+      font-size: 0.82rem;
+    }
+    .alarm-hist-row.cleared { border-left-color: #22c55e; opacity: 0.85; }
+    .alarm-cat-btn {
+      background: #0f172a;
+      border: 1px solid var(--card-border);
+      color: var(--text-muted);
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 0.76rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .alarm-cat-btn.active {
+      background: rgba(249, 115, 22, 0.2);
+      border-color: var(--primary);
+      color: #fed7aa;
+    }
+    .alarm-guide-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+      gap: 10px;
+      max-height: 320px;
+      overflow-y: auto;
+      padding-right: 4px;
+    }
+    .alarm-guide-item {
+      background: #0f172a;
+      border: 1px solid var(--card-border);
+      border-radius: 8px;
+      padding: 10px 12px;
+      font-size: 0.8rem;
+      line-height: 1.45;
+    }
+    .sched-day-btn {
+      background: #0f172a;
+      border: 1px solid var(--card-border);
+      color: var(--text-muted);
+      padding: 5px 9px;
+      border-radius: 6px;
+      font-size: 0.78rem;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .sched-day-btn.active {
+      background: rgba(59, 130, 246, 0.25);
+      border-color: #3b82f6;
+      color: #dbeafe;
+    }
+    .sched-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 10px;
+      padding: 10px 12px;
+      background: #0f172a;
+      border: 1px solid var(--card-border);
+      border-left: 3px solid #475569;
+      border-radius: 8px;
+      font-size: 0.84rem;
+    }
+    .sched-row.active {
+      border-left-color: #22c55e;
+      background: rgba(20, 83, 45, 0.35);
+      border-color: rgba(34, 197, 94, 0.45);
+    }
+
     footer {
       text-align: center;
       font-size: 0.8rem;
@@ -356,6 +454,22 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
         </div>
       </div>
     </header>
+
+    <!-- Aktywny baner alarmowy pieca -->
+    <div id="alarmBanner" class="alarm-banner">
+      <div style="display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 10px;">
+        <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+          <span class="alarm-code-pill" id="alarmBannerCode">ALARM</span>
+          <strong id="alarmBannerTitle" style="font-size: 1.05rem; color: #fff;">Wykryto alarm kotła</strong>
+          <span id="alarmBannerMeta" style="font-size: 0.8rem; color: #fecaca;"></span>
+        </div>
+        <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+          <button type="button" class="log-btn" onclick="document.getElementById('alarmsCard').scrollIntoView({behavior:'smooth'})">📜 Szczegóły i wskazówki</button>
+          <button type="button" class="log-btn" onclick="dismissAlarmBanner()">🔕 Ukryj baner</button>
+        </div>
+      </div>
+      <div id="alarmBannerHint" style="margin-top: 8px; font-size: 0.84rem; color: #fee2e2; line-height: 1.45;"></div>
+    </div>
 
     <div class="grid">
       <!-- Kocioł CO -->
@@ -646,6 +760,68 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
         </form>
       </div>
 
+      <!-- Harmonogram zmian nastawów C.O. i Zaworu 3-/4-dr. -->
+      <div class="card" id="scheduleCard" style="grid-column: 1 / -1;">
+        <div class="card-header">
+          <span class="card-title">🕒 Harmonogram Zmian Nastawów (C.O. i Zawór 3-/4-dr.)</span>
+          <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+            <span class="pill off" id="schedClockBadge">🕒 --:-- (Brak czasu)</span>
+            <button type="button" class="log-btn" onclick="syncBrowserTime(true)" title="Ustaw zegar ze swojego telefonu/komputera">🕒 Ustaw czas z urządzenia</button>
+          </div>
+        </div>
+
+        <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 12px; background: rgba(15,23,42,0.6); padding: 10px 12px; border-radius: 8px; border: 1px solid var(--card-border);">
+          <label style="display: inline-flex; align-items: center; gap: 8px; cursor: pointer; color: #fff; margin: 0;">
+            <input type="checkbox" id="schedEnabledCheck" onchange="toggleMasterSchedule()">
+            <strong>Włącz harmonogram automatyczny</strong>
+          </label>
+          <span id="schedActiveInfo" style="font-size: 0.82rem; color: var(--text-muted);">Harmonogram wyłączony</span>
+        </div>
+
+        <div style="background: rgba(15,23,42,0.45); padding: 12px; border-radius: 8px; border: 1px solid var(--card-border); margin-bottom: 12px;">
+          <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-bottom: 10px;">
+            <div class="form-group">
+              <label for="schedStartInp" style="font-size: 0.8rem;">Godzina od:</label>
+              <input type="time" id="schedStartInp" value="06:30" style="width:100%;height:36px;background:#0f172a;border:1px solid var(--card-border);border-radius:6px;color:#fff;padding:0 8px;">
+            </div>
+            <div class="form-group">
+              <label for="schedEndInp" style="font-size: 0.8rem;">Godzina do (obsługuje noc np. 22:00-06:00):</label>
+              <input type="time" id="schedEndInp" value="16:00" style="width:100%;height:36px;background:#0f172a;border:1px solid var(--card-border);border-radius:6px;color:#fff;padding:0 8px;">
+            </div>
+            <div class="form-group">
+              <label for="schedCoInp" style="font-size: 0.8rem;">Zadana C.O. (40-85 °C, puste = bez zmian):</label>
+              <input type="number" id="schedCoInp" min="40" max="85" step="1" placeholder="np. 50" style="width:100%;height:36px;background:#0f172a;border:1px solid var(--card-border);border-radius:6px;color:#fff;padding:0 8px;">
+            </div>
+            <div class="form-group">
+              <label for="schedValveInp" style="font-size: 0.8rem;">Zadana Zaworu 1 (15-85 °C, puste = bez zmian):</label>
+              <input type="number" id="schedValveInp" min="15" max="85" step="1" placeholder="np. 35" style="width:100%;height:36px;background:#0f172a;border:1px solid var(--card-border);border-radius:6px;color:#fff;padding:0 8px;">
+            </div>
+            <div class="form-group">
+              <label for="schedLabelInp" style="font-size: 0.8rem;">Nazwa (opcjonalnie):</label>
+              <input type="text" id="schedLabelInp" maxlength="20" placeholder="np. Poza domem" style="width:100%;height:36px;background:#0f172a;border:1px solid var(--card-border);border-radius:6px;color:#fff;padding:0 8px;">
+            </div>
+          </div>
+
+          <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
+            <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+              <div id="schedDaysBar" style="display: flex; gap: 4px; flex-wrap: wrap;"></div>
+              <button type="button" class="log-btn" onclick="setSchedDaysPreset(127)">Codziennie</button>
+              <button type="button" class="log-btn" onclick="setSchedDaysPreset(62)">Pn-Pt</button>
+              <button type="button" class="log-btn" onclick="setSchedDaysPreset(65)">Weekend</button>
+            </div>
+            <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+              <button type="button" id="schedCancelEditBtn" class="log-btn" style="display:none;" onclick="cancelEditScheduleRule()">Anuluj</button>
+              <button type="button" id="schedSaveRuleBtn" class="btn-submit" style="margin-top:0;width:auto;padding:8px 16px;" onclick="addOrUpdateScheduleRule()">➕ Dodaj do harmonogramu</button>
+            </div>
+          </div>
+        </div>
+
+        <div id="schedList" style="display: flex; flex-direction: column; gap: 8px;">
+          <div style="color: var(--text-muted); font-size: 0.82rem; padding: 6px 0;">Brak reguł w harmonogramie. Dodaj pierwszą regułę powyżej.</div>
+        </div>
+        <div id="schedToast" class="toast"></div>
+      </div>
+
       <!-- Parametry Palnika, Podtrzymania i Kotła K1P4 -->
       <div class="card" style="grid-column: 1 / -1;">
         <div class="card-header">
@@ -763,6 +939,49 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
         </form>
       </div>
 
+      <!-- Alarmy Kotła i Przewodnik K1Pv4 -->
+      <div class="card" id="alarmsCard" style="grid-column: 1 / -1;">
+        <div class="card-header">
+          <span class="card-title">🚨 Alarmy Kotła i Diagnostyka (Defro K1Pv4)</span>
+          <div id="alarmCardBadge" class="status-badge">
+            <span class="status-dot"></span>
+            <span id="alarmCardBadgeText">OK — Brak aktywnych alarmów</span>
+          </div>
+        </div>
+
+        <div id="activeAlarmBox" style="display: none; background: rgba(127, 29, 29, 0.35); border: 1px solid rgba(239, 68, 68, 0.55); border-radius: 8px; padding: 12px 14px; margin-bottom: 14px;">
+          <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 6px;">
+            <span class="alarm-code-pill" id="activeAlarmCode">ALARM</span>
+            <strong id="activeAlarmTitle" style="color: #fff; font-size: 1rem;"></strong>
+            <span id="activeAlarmRaw" style="font-size: 0.78rem; color: #fca5a5;"></span>
+          </div>
+          <div id="activeAlarmHint" style="font-size: 0.84rem; color: #fee2e2; line-height: 1.5;"></div>
+        </div>
+
+        <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 8px;">
+          <span style="font-size: 0.85rem; font-weight: 600; color: #e2e8f0;">
+            📜 Historia alarmów z sesji (wykryto: <strong id="alarmTotalCount">0</strong>)
+          </span>
+          <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+            <button type="button" class="log-btn" onclick="toggleAlarmGuide()">📖 Przewodnik kodów K1Pv4</button>
+            <button type="button" class="log-btn" onclick="clearAlarmsHistory()">🧹 Wyczyść historię</button>
+          </div>
+        </div>
+
+        <div id="alarmHistoryList" style="display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px; max-height: 200px; overflow-y: auto;">
+          <div style="color: var(--text-muted); font-size: 0.82rem; padding: 8px 0;">Brak zarejestrowanych alarmów w tej sesji.</div>
+        </div>
+
+        <div id="alarmGuidePanel" style="display: none; border-top: 1px solid var(--card-border); padding-top: 12px;">
+          <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 10px;">
+            <div id="alarmCatBar" style="display: flex; gap: 6px; flex-wrap: wrap;"></div>
+            <input type="text" id="alarmSearchInp" oninput="renderAlarmGuide()" placeholder="Szukaj kodu lub objawu (np. K18, A268, turbinka, STB)..."
+                   style="width: 280px; max-width: 100%; height: 34px; background: #0f172a; border: 1px solid var(--card-border); border-radius: 6px; color: #fff; padding: 0 10px; font-size: 0.82rem;">
+          </div>
+          <div id="alarmGuideGrid" class="alarm-guide-grid"></div>
+        </div>
+      </div>
+
       <!-- Diagnostyka i Pełny Rejestr Ramek RS -->
       <div class="card" style="grid-column: 1 / -1;">
         <div class="card-header">
@@ -804,23 +1023,23 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
         </div>
       </div>
 
-      <!-- Chmura Firebase & WiFi Domowe (ESP32-C3) -->
+      <!-- WiFi Domowe & Access Point (ESP32-C3) -->
       <div class="card" id="cloudCard" style="grid-column: 1 / -1; display: none;">
         <div class="card-header">
-          <span class="card-title">☁️ Zdalny Dostęp przez Internet (Firebase + MQTT)</span>
+          <span class="card-title">📶 Połączenie z Siecią WiFi (Hotspot + Sieć Domowa)</span>
           <div id="cloudStatusBadge" class="status-badge offline">
             <span class="status-dot"></span>
-            <span id="cloudStatusText">Rozłączono</span>
+            <span id="cloudStatusText">Tylko Hotspot (192.168.4.1)</span>
           </div>
         </div>
         <form id="cloudForm" onsubmit="event.preventDefault(); submitCloudSettings();">
           <div style="margin-bottom: 12px;">
             <label style="display: inline-flex; align-items: center; gap: 8px; cursor: pointer; color: #fff; margin: 0;">
               <input type="checkbox" id="wifiEnabledCheck" checked>
-              <strong>Włącz połączenie z domowym WiFi (tryb klienta STA)</strong>
+              <strong>Włącz połączenie z domowym WiFi (Hotspot 192.168.4.1 pozostaje zawsze aktywny)</strong>
             </label>
           </div>
-          <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; margin-bottom: 12px;">
+          <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; margin-bottom: 14px;">
             <div class="form-group">
               <label for="wifiSsidInp" style="font-size: 0.82rem;">Nazwa domowego WiFi (SSID):</label>
               <input type="text" id="wifiSsidInp" placeholder="np. MojeWiFi_2.4G" maxlength="32"
@@ -831,75 +1050,9 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
               <input type="password" id="wifiPassInp" placeholder="••••••••" maxlength="64"
                      style="width: 100%; height: 38px; background: #0f172a; border: 1px solid var(--card-border); border-radius: 6px; color: #fff; padding: 0 10px;">
             </div>
-            <div class="form-group">
-              <label for="fbUrlInp" style="font-size: 0.82rem;">Firebase Realtime Database URL:</label>
-              <input type="text" id="fbUrlInp" placeholder="https://twoj-projekt-default-rtdb.europe-west1.firebasedatabase.app" maxlength="127"
-                     style="width: 100%; height: 38px; background: #0f172a; border: 1px solid var(--card-border); border-radius: 6px; color: #fff; padding: 0 10px; font-size: 0.85rem;">
-            </div>
-            <div class="form-group">
-              <label for="fbSecretInp" style="font-size: 0.82rem;">Firebase Auth / Secret (zostaw puste, by nie zmieniać):</label>
-              <input type="password" id="fbSecretInp" placeholder="opcjonalny klucz bazy" maxlength="63"
-                     style="width: 100%; height: 38px; background: #0f172a; border: 1px solid var(--card-border); border-radius: 6px; color: #fff; padding: 0 10px;">
-            </div>
           </div>
-          <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 14px;">
-            <label style="display: inline-flex; align-items: center; gap: 8px; cursor: pointer; color: #fff; margin: 0;">
-              <input type="checkbox" id="cloudEnabledCheck">
-              <strong>Włącz synchronizację z chmurą Firebase</strong>
-            </label>
-            <div style="display: inline-flex; align-items: center; gap: 8px;">
-              <label for="fbHistIntervalInp" style="font-size: 0.82rem; margin: 0;">Zapis historii (wykres 24/7):</label>
-              <select id="fbHistIntervalInp" style="height: 34px; background: #0f172a; border: 1px solid var(--card-border); border-radius: 6px; color: #fff; padding: 0 8px;">
-                <option value="1">Co 1 minutę</option>
-                <option value="5">Co 5 minut</option>
-                <option value="10">Co 10 minut</option>
-                <option value="15">Co 15 minut</option>
-                <option value="30">Co 30 minut</option>
-                <option value="0">Wyłączony</option>
-              </select>
-            </div>
-          </div>
-          <hr style="border: 0; border-top: 1px solid var(--card-border); margin: 12px 0;">
-          <div style="font-size: 0.88rem; font-weight: 600; color: #cbd5e1; margin-bottom: 10px;">📡 Broker MQTT (np. Home Assistant / Mosquitto / HiveMQ)</div>
-          <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; margin-bottom: 12px;">
-            <div class="form-group">
-              <label for="mqttHostInp" style="font-size: 0.82rem;">Adres brokera MQTT (Host / IP):</label>
-              <input type="text" id="mqttHostInp" placeholder="np. 192.168.1.50 lub broker.hivemq.com" maxlength="64"
-                     style="width: 100%; height: 38px; background: #0f172a; border: 1px solid var(--card-border); border-radius: 6px; color: #fff; padding: 0 10px;">
-            </div>
-            <div class="form-group">
-              <label for="mqttPortInp" style="font-size: 0.82rem;">Port MQTT (1883 TCP / 8883 TLS):</label>
-              <input type="number" id="mqttPortInp" placeholder="1883" min="1" max="65535" value="1883"
-                     style="width: 100%; height: 38px; background: #0f172a; border: 1px solid var(--card-border); border-radius: 6px; color: #fff; padding: 0 10px;">
-            </div>
-            <div class="form-group">
-              <label for="mqttUserInp" style="font-size: 0.82rem;">Użytkownik MQTT (opcjonalny):</label>
-              <input type="text" id="mqttUserInp" placeholder="opcjonalnie" maxlength="32"
-                     style="width: 100%; height: 38px; background: #0f172a; border: 1px solid var(--card-border); border-radius: 6px; color: #fff; padding: 0 10px;">
-            </div>
-            <div class="form-group">
-              <label for="mqttPassInp" style="font-size: 0.82rem;">Hasło MQTT (zostaw puste, by nie zmieniać):</label>
-              <input type="password" id="mqttPassInp" placeholder="••••••••" maxlength="64"
-                     style="width: 100%; height: 38px; background: #0f172a; border: 1px solid var(--card-border); border-radius: 6px; color: #fff; padding: 0 10px;">
-            </div>
-            <div class="form-group">
-              <label for="mqttPrefixInp" style="font-size: 0.82rem;">Prefiks tematów MQTT:</label>
-              <input type="text" id="mqttPrefixInp" placeholder="defro_k1p4" maxlength="32" value="defro_k1p4"
-                     style="width: 100%; height: 38px; background: #0f172a; border: 1px solid var(--card-border); border-radius: 6px; color: #fff; padding: 0 10px;">
-            </div>
-          </div>
-          <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px;">
-            <div style="display: flex; gap: 18px; flex-wrap: wrap;">
-              <label style="display: inline-flex; align-items: center; gap: 8px; cursor: pointer; color: #fff; margin: 0;">
-                <input type="checkbox" id="mqttEnabledCheck">
-                <strong>Włącz MQTT</strong>
-              </label>
-              <label style="display: inline-flex; align-items: center; gap: 8px; cursor: pointer; color: #fff; margin: 0;">
-                <input type="checkbox" id="mqttTlsCheck">
-                <strong>Użyj TLS/SSL</strong>
-              </label>
-            </div>
-            <button type="submit" class="btn-submit" style="margin-top: 0; width: auto; padding: 10px 18px;">💾 Zapisz ustawienia WiFi, Chmury & MQTT</button>
+          <div style="display: flex; justify-content: flex-end; align-items: center;">
+            <button type="submit" class="btn-submit" style="margin-top: 0; width: auto; padding: 10px 18px;">💾 Zapisz ustawienia WiFi</button>
           </div>
           <div id="cloudToast" class="toast"></div>
         </form>
@@ -962,7 +1115,7 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
       }
     }
 
-    async function fetchWithTimeout(url, options = {}, timeoutMs = 4500) {
+    async function fetchWithTimeout(url, options = {}, timeoutMs = 6500) {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), timeoutMs);
       try {
@@ -991,8 +1144,15 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
 
         // Stan kotła
         const boilerPill = document.getElementById('boilerStatePill');
-        boilerPill.innerText = d.stan_sterownika_nazwa;
-        boilerPill.className = d.stan_sterownika === 2 ? 'pill on' : (d.stan_sterownika === 82 ? 'pill warn' : 'pill off');
+        if (d.alarm_active) {
+          boilerPill.innerText = `${d.alarm_label || 'ALARM'}: ${d.alarm_title || d.stan_sterownika_nazwa}`;
+          boilerPill.className = 'pill off';
+        } else {
+          boilerPill.innerText = d.stan_sterownika_nazwa;
+          boilerPill.className = d.stan_sterownika === 2 ? 'pill on' : ((d.stan_sterownika === 82 || d.stan_sterownika === 0x0052) ? 'pill warn' : 'pill off');
+        }
+        updateAlarmUI(d);
+        updateScheduleStatusUI(d);
 
         // Regulator pokojowy stan
         const roomPill = document.getElementById('roomRegPill');
@@ -1079,6 +1239,12 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
           boilerLoaded = true;
           firstLoad = false;
         }
+        const roomTempEl = document.getElementById('roomTempInp');
+        if (roomTempEl && d.ble_available && d.ble_enabled && d.ble_connected && d.ble_temp > -90) {
+          if (document.activeElement !== roomTempEl) {
+            roomTempEl.value = d.ble_temp.toFixed(1);
+          }
+        }
         if (!valveLoaded && d.temp_zawor1_set > 10) {
           document.getElementById('setValve1').value = Math.round(d.temp_zawor1_set);
           valveLoaded = true;
@@ -1124,47 +1290,29 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
           }
         }
 
-        // Karta Chmury Firebase & WiFi STA (widoczna na ESP32-C3)
+        // Karta WiFi Domowego & Hotspotu (widoczna na ESP32-C3)
         const cloudCard = document.getElementById('cloudCard');
         if (cloudCard) {
           cloudCard.style.display = d.ota_available ? 'block' : 'none';
           if (d.ota_available) {
             const cBadge = document.getElementById('cloudStatusBadge');
             const cText = document.getElementById('cloudStatusText');
-            if (d.sta_connected && (d.fb_connected || d.mqtt_connected)) {
+            if (d.sta_connected) {
               cBadge.className = 'status-badge';
               cBadge.style.background = '';
               cBadge.style.color = '';
-              let parts = [];
-              if (d.fb_connected) parts.push('Firebase OK');
-              if (d.mqtt_connected) parts.push('MQTT OK');
-              cText.innerText = `Online (${d.sta_ip}) • ` + parts.join(' | ');
-            } else if (d.sta_connected) {
-              cBadge.className = 'status-badge';
-              cBadge.style.background = 'rgba(234, 179, 8, 0.15)';
-              cBadge.style.color = '#fef08a';
-              let errs = [];
-              if (d.cloud_enabled) errs.push(d.fb_err || 'Łączenie Firebase...');
-              if (d.mqtt_enabled) errs.push(d.mqtt_err || 'Łączenie MQTT...');
-              cText.innerText = errs.length ? `WiFi OK (${d.sta_ip}) • ` + errs.join(' | ') : `WiFi OK (${d.sta_ip}) • Chmura/MQTT wył.`;
+              cText.innerText = `WiFi STA: ${d.sta_ip} | AP: 192.168.4.1`;
             } else {
               cBadge.className = 'status-badge offline';
               cBadge.style.background = '';
               cBadge.style.color = '';
-              cText.innerText = (d.wifi_enabled === false) ? 'WiFi STA wyłączone (tylko lokalny AP)' : (d.wifi_ssid ? `Łączenie z '${d.wifi_ssid}'...` : 'Tylko lokalny AP (brak WiFi STA)');
+              cText.innerText = (d.wifi_enabled === false)
+                ? 'WiFi STA wył. • Aktywny AP (192.168.4.1)'
+                : (d.wifi_ssid ? `Łączenie z '${d.wifi_ssid}'... • AP: 192.168.4.1` : 'Tylko Hotspot AP (192.168.4.1)');
             }
             if (!cloudLoaded) {
               document.getElementById('wifiEnabledCheck').checked = (d.wifi_enabled !== false);
               if (d.wifi_ssid) document.getElementById('wifiSsidInp').value = d.wifi_ssid;
-              if (d.fb_url) document.getElementById('fbUrlInp').value = d.fb_url;
-              document.getElementById('cloudEnabledCheck').checked = !!d.cloud_enabled;
-              if (typeof d.fb_hist_interval === 'number') document.getElementById('fbHistIntervalInp').value = String(d.fb_hist_interval);
-              if (d.mqtt_host) document.getElementById('mqttHostInp').value = d.mqtt_host;
-              if (d.mqtt_port) document.getElementById('mqttPortInp').value = d.mqtt_port;
-              if (d.mqtt_user) document.getElementById('mqttUserInp').value = d.mqtt_user;
-              if (d.mqtt_prefix) document.getElementById('mqttPrefixInp').value = d.mqtt_prefix;
-              document.getElementById('mqttEnabledCheck').checked = !!d.mqtt_enabled;
-              document.getElementById('mqttTlsCheck').checked = !!d.mqtt_tls;
               cloudLoaded = true;
             }
           }
@@ -1313,7 +1461,7 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
             const ovText = e.rx_ov ? ' | RX_OVERFLOW' : '';
             const errLine = `[+${timeSec}s] ERR#${e.id} | ADDR:${e.addr} | LEN:${e.len}B (dump ${e.dump_len}B) | ${e.reason}${ovText} | ${e.hex}`;
             allErrorsList.push(errLine);
-            if (allErrorsList.length > 25000) allErrorsList.shift();
+            if (allErrorsList.length > 5000) allErrorsList.shift();
 
             const el = document.createElement('div');
             el.className = 'log-entry err-entry';
@@ -1325,7 +1473,7 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
               <div class="log-hex">${e.hex}</div>
             `;
             errConsole.appendChild(el);
-            if (errConsole.childElementCount > 300) {
+            if (errConsole.childElementCount > 250) {
               errConsole.removeChild(errConsole.firstElementChild);
             }
           });
@@ -1467,6 +1615,44 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
       allFramesList.length = 0;
       document.getElementById('logConsole').innerHTML = '<div id="logPlaceholder" style="color: var(--text-muted); text-align: center; padding: 20px 0;">Podgląd ramek wyczyszczony (błędy CRC zachowane). Oczekiwanie na nowe ramki...</div>';
       document.getElementById('logTotalCount').innerText = '0';
+    }
+
+    let errArchiveLoaded = false;
+
+    async function fetchRecentErrorsArchive() {
+      errArchiveLoaded = true;
+      try {
+        const res = await fetchWithTimeout('/api/errors/recent');
+        if (!res.ok) return;
+        const txt = await res.text();
+        if (!txt || !txt.trim()) return;
+        const lines = txt.split(/\r?\n/).filter(l => l.trim().length > 0);
+        if (lines.length === 0) return;
+
+        const errConsole = document.getElementById('errConsole');
+        const placeholder = document.getElementById('errPlaceholder');
+        if (placeholder) placeholder.remove();
+
+        lines.forEach(line => {
+          allErrorsList.push(line);
+          if (allErrorsList.length > 5000) allErrorsList.shift();
+          const el = document.createElement('div');
+          if (line.startsWith('#')) {
+            el.className = 'log-entry';
+            el.style.borderLeftColor = '#94a3b8';
+            el.style.background = '#0f172a';
+            el.innerHTML = `<div class="log-meta" style="color:#cbd5e1;">${line}</div>`;
+          } else {
+            el.className = 'log-entry err-entry';
+            el.innerHTML = `<div class="log-meta"><span>ARCHIWUM FLASH</span><span class="log-tag tag-err">POPRZEDNIA SESJA</span></div><div class="log-hex">${line}</div>`;
+          }
+          errConsole.appendChild(el);
+          if (errConsole.childElementCount > 250) {
+            errConsole.removeChild(errConsole.firstElementChild);
+          }
+        });
+        document.getElementById('errTotalCount').innerText = allErrorsList.length;
+      } catch (e) {}
     }
 
     async function clearErrorLogs() {
@@ -1917,28 +2103,14 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
       const wEn = document.getElementById('wifiEnabledCheck').checked ? '1' : '0';
       const ssid = document.getElementById('wifiSsidInp').value.trim();
       const pass = document.getElementById('wifiPassInp').value;
-      const url = document.getElementById('fbUrlInp').value.trim();
-      const sec = document.getElementById('fbSecretInp').value.trim();
-      const en = document.getElementById('cloudEnabledCheck').checked ? '1' : '0';
-      const fbHist = document.getElementById('fbHistIntervalInp').value || '1';
-      const mHost = document.getElementById('mqttHostInp').value.trim();
-      const mPort = document.getElementById('mqttPortInp').value.trim() || '1883';
-      const mUser = document.getElementById('mqttUserInp').value.trim();
-      const mPass = document.getElementById('mqttPassInp').value;
-      const mPrefix = document.getElementById('mqttPrefixInp').value.trim() || 'defro_k1p4';
-      const mEn = document.getElementById('mqttEnabledCheck').checked ? '1' : '0';
-      const mTls = document.getElementById('mqttTlsCheck').checked ? '1' : '0';
       const toast = document.getElementById('cloudToast');
 
       toast.style.display = 'block';
       toast.className = 'toast';
-      toast.innerText = 'Zapisywanie ustawień WiFi, chmury Firebase i MQTT...';
+      toast.innerText = 'Zapisywanie ustawień WiFi...';
 
-      let q = `wifi_enabled=${wEn}&wifi_ssid=${encodeURIComponent(ssid)}&cloud_enabled=${en}&fb_url=${encodeURIComponent(url)}&fb_hist_interval=${encodeURIComponent(fbHist)}`;
-      q += `&mqtt_enabled=${mEn}&mqtt_host=${encodeURIComponent(mHost)}&mqtt_port=${encodeURIComponent(mPort)}&mqtt_tls=${mTls}&mqtt_user=${encodeURIComponent(mUser)}&mqtt_prefix=${encodeURIComponent(mPrefix)}`;
+      let q = `wifi_enabled=${wEn}&wifi_ssid=${encodeURIComponent(ssid)}`;
       if (pass.length > 0) q += `&wifi_pass=${encodeURIComponent(pass)}`;
-      if (sec.length > 0) q += `&fb_secret=${encodeURIComponent(sec)}`;
-      if (mPass.length > 0) q += `&mqtt_pass=${encodeURIComponent(mPass)}`;
 
       try {
         const res = await fetchWithTimeout('/api/set', {
@@ -1949,11 +2121,9 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
         const result = await res.json();
         if (result.success) {
           toast.className = 'toast success';
-          toast.innerText = 'Ustawienia zapisane w pamięci modułu!';
+          toast.innerText = 'Ustawienia WiFi zapisane w pamięci modułu!';
           cloudLoaded = false;
           document.getElementById('wifiPassInp').value = '';
-          document.getElementById('fbSecretInp').value = '';
-          document.getElementById('mqttPassInp').value = '';
           setTimeout(fetchStatus, 350);
         } else {
           toast.className = 'toast error';
@@ -2061,7 +2231,202 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
       xhr.send(formData);
     }
 
-    // Sekwencyjny polling statusu, błędów CRC, historii BLE i ramek
+    // ========================================================================
+    // ALARMY KOTŁA DEFRO K1Pv4 — DETEKCJA, HISTORIA I PRZEWODNIK KODÓW
+    // ========================================================================
+    const K1PV4_ALARMS = [
+      { code: 'A11', nums: [11, 104], cat: 'Temperatury', title: 'Temperatura CO za duża (fabrycznie 90°C)', check: 'Czy pompa CO działa i nie jest zapowietrzona, przepływ w instalacji, zawory mieszające i termostaty pokojowe, ustawienia ochrony powrotu.', replace: 'Pompę CO, uszkodzony zawór mieszający, czujnik temperatury CO.' },
+      { code: 'A10', nums: [10], cat: 'Czujniki', title: 'Czujnik CO uszkodzony', check: 'Przewód (przecięcie/zwarcie), wtyczkę czujnika PT1000 i rezystancję (ok. 1000 Ω przy 0°C).', replace: 'Czujnik PT1000 CO, przewód czujnika, moduł wejść temperatury.' },
+      { code: 'A13', nums: [13], cat: 'Czujniki', title: 'Czujnik CWU uszkodzony', check: 'Przewód i wtyczkę czujnika bojlera CWU oraz rezystancję PT1000.', replace: 'Czujnik PT1000 CWU lub jego przewód.' },
+      { code: 'A29', nums: [29, 41], cat: 'Czujniki', title: 'Czujnik zaworu 1 uszkodzony (zawór wbudowany obwód 1)', check: 'Przewód i wtyczkę czujnika na wyjściu zaworu mieszającego 1.', replace: 'Czujnik PT1000 zaworu 1 lub przewód.' },
+      { code: 'A256', nums: [256], cat: 'Czujniki', title: 'Czujnik zaworu 2 uszkodzony (zawór wbudowany obwód 2)', check: 'Przewód i wtyczkę czujnika na wyjściu zaworu mieszającego 2.', replace: 'Czujnik PT1000 zaworu 2 lub przewód.' },
+      { code: 'A19', nums: [19], cat: 'Czujniki', title: 'Czujnik powrotu uszkodzony', check: 'Wtyczkę, przewód i rezystancję czujnika temperatury powrotu.', replace: 'Czujnik PT1000 powrotu lub przewód.' },
+      { code: 'A241 / A242', nums: [241, 242], cat: 'Czujniki', title: 'Czujnik C1 / C2 uszkodzony', check: 'Przewody, wtyczki i rezystancję czujników C1/C2.', replace: 'Czujnik PT1000 C1/C2 lub przewód.' },
+      { code: 'A235', nums: [235, 206], cat: 'Czujniki', title: 'Czujnik zewnętrzny uszkodzony', check: 'Połączenie czujnika pogodowego na zewnątrz budynku i przewód.', replace: 'Czujnik zewnętrzny / pogodowy.' },
+      { code: 'A272', nums: [272], cat: 'Rozpalanie', title: 'Rozpalanie niemożliwe – brak obrotów turbinki', check: 'Czy turbinka/dmuchawa jest podłączona, wtyczka nie jest odwrotnie, brak zablokowania mechanicznego przez pył lub nagar.', replace: 'Czujnik obrotów (Halla) lub całą turbinkę / wentylator.' },
+      { code: 'K37', nums: [], cat: 'Rozpalanie', title: 'Zanik ognia w rozpalaniu', check: 'Jakość pelletu, czystość palnika, dawkę startową oraz siłę nadmuchu.', replace: 'Grzałkę (zapalarkę) lub fotokomórkę (czujnik ognia).' },
+      { code: 'A17', nums: [17, 9, 25], cat: 'Rozpalanie', title: 'Nieudane rozpalanie / Temperatura CO nie rośnie', check: 'Pobór prądu grzałki, obecność pelletu, czystość palnika, drożność kanałów powietrznych i dawkę startową.', replace: 'Grzałkę, czujnik płomienia (fotokomórkę).' },
+      { code: 'K18', nums: [], cat: 'Grzałki', title: 'Grzałka 1 uszkodzona', check: 'Przewody zasilające grzałki nr 1, bezpiecznik na płycie, pobór prądu i ustawienie liczby grzałek w menu.', replace: 'Grzałkę 1, przewód zasilający, moduł sterujący grzałkami.' },
+      { code: 'K19', nums: [], cat: 'Grzałki', title: 'Grzałka 2 uszkodzona', check: 'Przewody zasilające grzałki nr 2, bezpiecznik i przerwę w obwodzie.', replace: 'Grzałkę 2, przewód zasilający, moduł sterujący grzałkami.' },
+      { code: 'A268', nums: [268], cat: 'Grzałki', title: 'Obie grzałki uszkodzone (lub zapalarka uszkodzona)', check: 'Bezpieczniki topikowe na płycie głównej, konektory grzałek oraz rezystancję obu zapalarek.', replace: 'Grzałki, przewody zasilające, moduł wykonawczy grzałek.' },
+      { code: 'K29', nums: [], cat: 'Ruszt', title: 'Ruszt wymaga czyszczenia (oczyszczenia)', check: 'Czy ruszt nie jest zablokowany, czy magnes jest na miejscu i czy czujnik Halla jest czysty.', replace: 'Czujnik Halla lub siłownik rusztu.' },
+      { code: 'A16', nums: [16], cat: 'Ruszt', title: 'Ruszt zablokowany (Linak)', check: 'Czy ruszt nie jest zapchany żużlem/spiekami, czy siłownik nie jest przeciążony i okablowanie jest całe.', replace: 'Siłownik Linak lub moduł sterujący rusztem.' },
+      { code: 'A271', nums: [271], cat: 'Ruszt', title: 'Brak podłączenia rusztu', check: 'Wtyczkę rusztu i ciągłość przewodu siłownika.', replace: 'Siłownik rusztu lub moduł sterujący.' },
+      { code: 'A0', nums: [21, 205], cat: 'Komunikacja', title: 'Błąd komunikacji (panel ↔ sterownik / moduł)', check: 'Czy przewód RS jest prosty (nie krosowany), czy wtyczki RJ12 są dociśnięte, brak uszkodzeń kabla.', replace: 'Przewód RS, panel sterujący lub moduł główny.' },
+      { code: 'ETH', nums: [], cat: 'Komunikacja', title: 'Alarm komunikacji Ethernet', check: 'Kabel RJ45, router, diody na module Ethernet i ustawienia sieciowe.', replace: 'Przewód sieciowy lub moduł Ethernet.' },
+      { code: 'K36', nums: [], cat: 'Powrót', title: 'Brak czujnika powrotu', check: 'Podłączenie i ciągłość przewodu czujnika temperatury powrotu.', replace: 'Czujnik powrotu lub przewód.' },
+      { code: 'K34', nums: [], cat: 'Powrót', title: 'Niska temperatura powrotu', check: 'Pompę kotłową, pracę zaworu 3D/4D oraz nastawy ochrony powrotu.', replace: 'Pompę kotłową lub siłownik zaworu mieszającego.' },
+      { code: 'A24', nums: [24], cat: 'Bezpieczeństwo', title: 'Termik rozwarty (STB)', check: 'Czy kocioł ostygł (< 50°C), czy pompy mają przepływ; po ostygnięciu wciśnij przycisk resetu termika STB pod osłoną.', replace: 'Termik STB (nigdy go nie mostkuj!), pompę CO.' },
+      { code: '12V', nums: [], cat: 'Bezpieczeństwo', title: 'Zwarcie 12V', check: 'Wszystkie urządzenia peryferyjne i czujniki zasilane z szyny 12V oraz ich przewody.', replace: 'Uszkodzony moduł zewnętrzny lub przewód.' },
+      { code: 'ZATOR', nums: [76, 211], cat: 'Podajnik', title: 'Zator pelletu / Zablokowany podajnik / Prealarm ślimaka', check: 'Czy ślimak jest czysty, brak spieków w rurze podajnika, stan zawleczki, czujnika Halla i kondensatora silnika.', replace: 'Ślimak, kondensator rozruchowy lub motoreduktor.' },
+      { code: 'K3', nums: [22], cat: 'Podajnik', title: 'Brak paliwa w zasobniku', check: 'Poziom pelletu/opału w zasobniku oraz działanie czujnika poziomu.', replace: 'Czujnik poziomu paliwa (jeśli zasobnik pełny).' },
+      { code: 'A203 / A270', nums: [200, 203, 270, 28], cat: 'MOSFET / Płomień', title: 'Temperatura MOSFET za duża / Błąd wentylatora', check: 'Czy wentylator jest właściwego typu, kondensator pracy nadmuchu (np. 1 µF) oraz drożność kanałów powietrznych.', replace: 'Wentylator, kondensator, moduł MOSFET na płycie.' },
+      { code: 'K30 / FOTO', nums: [18, 12], cat: 'MOSFET / Płomień', title: 'Zanik ognia w pracy / Alarm fotokomórki / Czujnik spalin', check: 'Obecność paliwa, czystość palnika i okienka fotokomórki z popiołu, minimalny nadmuch.', replace: 'Fotokomórkę (czujnik jasności), czujnik spalin lub grzałkę.' },
+      { code: 'DRZWI', nums: [23], cat: 'MOSFET / Płomień', title: 'Drzwi otwarte (kontaktron)', check: 'Domknięcie drzwiczek kotła/zasobnika oraz poprawność działania wyłącznika krańcowego (kontaktronu).', replace: 'Wyłącznik krańcowy / kontaktron.' }
+    ];
+
+    let activeAlarmCat = 'Wszystkie';
+    let dismissedAlarmKey = '';
+    let lastAlarmCount = -1;
+    let lastAlarmActive = null;
+
+    function findAlarmMeta(codeNum, codeLabel) {
+      if (typeof codeNum === 'number' && codeNum > 0) {
+        const byNum = K1PV4_ALARMS.find(a => a.nums.includes(codeNum));
+        if (byNum) return byNum;
+      }
+      if (codeLabel) {
+        const up = String(codeLabel).toUpperCase();
+        const byCode = K1PV4_ALARMS.find(a => a.code.toUpperCase().includes(up));
+        if (byCode) return byCode;
+      }
+      return null;
+    }
+
+    function dismissAlarmBanner() {
+      const banner = document.getElementById('alarmBanner');
+      if (banner) {
+        dismissedAlarmKey = banner.dataset.alarmKey || 'dismissed';
+        banner.classList.remove('show');
+      }
+    }
+
+    function updateAlarmUI(d) {
+      const banner = document.getElementById('alarmBanner');
+      const cardBadge = document.getElementById('alarmCardBadge');
+      const cardBadgeText = document.getElementById('alarmCardBadgeText');
+      const activeBox = document.getElementById('activeAlarmBox');
+      const totalEl = document.getElementById('alarmTotalCount');
+      if (totalEl && typeof d.alarm_count === 'number') {
+        totalEl.innerText = d.alarm_count;
+      }
+
+      if (d.alarm_active) {
+        const meta = findAlarmMeta(d.alarm_code, d.alarm_label);
+        const codeTxt = d.alarm_label || ('A' + d.alarm_code);
+        const titleTxt = d.alarm_title || (meta ? meta.title : 'Alarm sterownika kotła');
+        const hintHtml = meta
+          ? `<strong>Najpierw sprawdź:</strong> ${meta.check}<br><strong>Jeśli nie pomaga — wymień:</strong> ${meta.replace}`
+          : `Sprawdź ekran sterownika K1Pv4 (kod rejestru 0x157C = ${d.stan_sterownika} / 0x${Number(d.stan_sterownika || 0).toString(16).toUpperCase()}) oraz Przewodnik kodów poniżej.`;
+        const tempPart = (typeof d.temp_co === 'number' && d.temp_co > -90) ? `CO: ${d.temp_co.toFixed(1)}°C` : '';
+        const alarmKey = `${codeTxt}_${d.alarm_count || 0}`;
+
+        if (banner) {
+          banner.dataset.alarmKey = alarmKey;
+          document.getElementById('alarmBannerCode').innerText = codeTxt;
+          document.getElementById('alarmBannerTitle').innerText = titleTxt;
+          document.getElementById('alarmBannerMeta').innerText = tempPart;
+          document.getElementById('alarmBannerHint').innerHTML = hintHtml;
+          if (dismissedAlarmKey !== alarmKey) {
+            banner.classList.add('show');
+          }
+        }
+        if (cardBadge && cardBadgeText) {
+          cardBadge.className = 'status-badge offline';
+          cardBadgeText.innerText = `ALARM: ${codeTxt}`;
+        }
+        if (activeBox) {
+          activeBox.style.display = 'block';
+          document.getElementById('activeAlarmCode').innerText = codeTxt;
+          document.getElementById('activeAlarmTitle').innerText = titleTxt;
+          document.getElementById('activeAlarmRaw').innerText = `Rejestr 0x157C: ${d.stan_sterownika} (0x${Number(d.stan_sterownika || 0).toString(16).toUpperCase()}) ${tempPart}`;
+          document.getElementById('activeAlarmHint').innerHTML = hintHtml;
+        }
+      } else {
+        dismissedAlarmKey = '';
+        if (banner) banner.classList.remove('show');
+        if (activeBox) activeBox.style.display = 'none';
+        if (cardBadge && cardBadgeText) {
+          cardBadge.className = 'status-badge';
+          cardBadgeText.innerText = 'OK — Brak aktywnych alarmów';
+        }
+      }
+    }
+
+    async function fetchAlarms() {
+      try {
+        const res = await fetchWithTimeout('/api/alarms');
+        if (!res.ok) return;
+        const data = await res.json();
+        const box = document.getElementById('alarmHistoryList');
+        if (!box) return;
+        if (!data.alarms || data.alarms.length === 0) {
+          box.innerHTML = '<div style="color: var(--text-muted); font-size: 0.82rem; padding: 8px 0;">Brak zarejestrowanych alarmów w tej sesji.</div>';
+          return;
+        }
+        box.innerHTML = data.alarms.map(a => {
+          const sec = (a.t / 1000).toFixed(0);
+          const coStr = (typeof a.temp_co === 'number' && a.temp_co > -90) ? ` • CO: ${a.temp_co.toFixed(1)}°C` : '';
+          const stateBadge = a.cleared
+            ? `<span class="pill on" style="font-size:0.68rem;">USTĄPIŁ (+${(a.ct/1000).toFixed(0)}s)</span>`
+            : `<span class="pill off" style="font-size:0.68rem;">AKTYWNY</span>`;
+          return `<div class="alarm-hist-row ${a.cleared ? 'cleared' : ''}">
+            <div><strong style="color:#fca5a5;">${a.label}</strong> — <span style="color:#f8fafc;">${a.title}</span> <span style="color:var(--text-muted);font-size:0.75rem;">(+${sec}s${coStr})</span></div>
+            <div>${stateBadge}</div>
+          </div>`;
+        }).join('');
+      } catch (e) {}
+    }
+
+    async function clearAlarmsHistory() {
+      try {
+        const res = await fetchWithTimeout('/api/alarms/clear', { method: 'POST' });
+        if (res.ok) {
+          lastAlarmCount = 0;
+          await fetchAlarms();
+        }
+      } catch (e) {}
+    }
+
+    function toggleAlarmGuide() {
+      const panel = document.getElementById('alarmGuidePanel');
+      if (!panel) return;
+      const open = (panel.style.display === 'none');
+      panel.style.display = open ? 'block' : 'none';
+      if (open) renderAlarmGuide();
+    }
+
+    function setAlarmCat(cat) {
+      activeAlarmCat = cat;
+      renderAlarmGuide();
+    }
+
+    function renderAlarmGuide() {
+      const catBar = document.getElementById('alarmCatBar');
+      const grid = document.getElementById('alarmGuideGrid');
+      if (!catBar || !grid) return;
+
+      const cats = ['Wszystkie', ...Array.from(new Set(K1PV4_ALARMS.map(a => a.cat)))];
+      catBar.innerHTML = cats.map(c =>
+        `<button type="button" class="alarm-cat-btn ${c === activeAlarmCat ? 'active' : ''}" onclick="setAlarmCat('${c}')">${c}</button>`
+      ).join('');
+
+      const q = (document.getElementById('alarmSearchInp')?.value || '').trim().toLowerCase();
+      const filtered = K1PV4_ALARMS.filter(a => {
+        if (activeAlarmCat !== 'Wszystkie' && a.cat !== activeAlarmCat) return false;
+        if (!q) return true;
+        return `${a.code} ${a.cat} ${a.title} ${a.check} ${a.replace}`.toLowerCase().includes(q);
+      });
+
+      if (filtered.length === 0) {
+        grid.innerHTML = '<div style="color:var(--text-muted);font-size:0.82rem;">Brak pasujących kodów alarmów.</div>';
+        return;
+      }
+
+      grid.innerHTML = filtered.map(a => `
+        <div class="alarm-guide-item">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:4px;">
+            <strong style="color:#fca5a5;">${a.code}</strong>
+            <span style="font-size:0.7rem;color:#94a3b8;">${a.cat}</span>
+          </div>
+          <div style="font-weight:600;color:#f8fafc;margin-bottom:4px;">${a.title}</div>
+          <div style="color:#cbd5e1;font-size:0.76rem;"><strong>Sprawdź:</strong> ${a.check}</div>
+          <div style="color:#94a3b8;font-size:0.75rem;margin-top:2px;"><strong>Wymień:</strong> ${a.replace}</div>
+        </div>
+      `).join('');
+    }
+
+    // Sekwencyjny polling statusu, błędów CRC, alarmów, historii BLE i ramek
     async function pollDashboard() {
       if (otaUploading) {
         setTimeout(pollDashboard, 2500);
@@ -2076,6 +2441,15 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
           lastErrorId = 0;
           seenErrorIds.clear();
         }
+        if ((typeof statusData.alarm_count === 'number' && statusData.alarm_count !== lastAlarmCount) ||
+            statusData.alarm_active !== lastAlarmActive) {
+          lastAlarmCount = statusData.alarm_count;
+          lastAlarmActive = !!statusData.alarm_active;
+          await fetchAlarms();
+        }
+        if (!errArchiveLoaded) {
+          await fetchRecentErrorsArchive();
+        }
         if ((lastErrorId === 0 && statusData.error_count > 0) ||
             (lastServerErrorCount >= 0 && statusData.error_count !== lastServerErrorCount)) {
           await fetchErrors();
@@ -2085,12 +2459,275 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
           lastBleHistoryCount = statusData.ble_history_count;
           await fetchBleHistory();
         }
+        if (!schedLoaded) {
+          await fetchSchedule();
+        }
         lastServerFrameCount = statusData.frame_count;
         lastServerErrorCount = statusData.error_count;
       }
       await fetchFrames();
       setTimeout(pollDashboard, 2500);
     }
+
+    // ========================================================================
+    // HARMONOGRAM ZMIAN NASTAWÓW (C.O. ORAZ ZAWÓR 3-/4-DROŻNY)
+    // ========================================================================
+    const SCHED_DAYS = [
+      { bit: 1, name: 'Pn' },
+      { bit: 2, name: 'Wt' },
+      { bit: 3, name: 'Śr' },
+      { bit: 4, name: 'Cz' },
+      { bit: 5, name: 'Pt' },
+      { bit: 6, name: 'Sb' },
+      { bit: 0, name: 'Nd' }
+    ];
+    let schedState = { enabled: false, rules: [], active_idx: -1 };
+    let schedFormDaysMask = 127;
+    let schedEditIdx = -1;
+    let schedLoaded = false;
+    let autoTimeSynced = false;
+
+    function minToTimeStr(m) {
+      const h = Math.floor(m / 60);
+      const mm = m % 60;
+      return `${h < 10 ? '0' : ''}${h}:${mm < 10 ? '0' : ''}${mm}`;
+    }
+
+    function timeStrToMin(s) {
+      const parts = String(s || '').split(':');
+      if (parts.length !== 2) return 0;
+      return Math.min(1439, Math.max(0, parseInt(parts[0], 10) * 60 + parseInt(parts[1], 10)));
+    }
+
+    function renderSchedDaysBar() {
+      const bar = document.getElementById('schedDaysBar');
+      if (!bar) return;
+      bar.innerHTML = SCHED_DAYS.map(d => {
+        const on = (schedFormDaysMask & (1 << d.bit)) !== 0;
+        return `<button type="button" class="sched-day-btn ${on ? 'active' : ''}" onclick="toggleSchedDay(${d.bit})">${d.name}</button>`;
+      }).join('');
+    }
+
+    function toggleSchedDay(bit) {
+      schedFormDaysMask ^= (1 << bit);
+      renderSchedDaysBar();
+    }
+
+    function setSchedDaysPreset(mask) {
+      schedFormDaysMask = mask;
+      renderSchedDaysBar();
+    }
+
+    function formatDaysMask(mask) {
+      if (mask === 127) return 'Codziennie';
+      if (mask === 62) return 'Pn-Pt';
+      if (mask === 65) return 'Weekend';
+      const active = SCHED_DAYS.filter(d => (mask & (1 << d.bit)) !== 0).map(d => d.name);
+      return active.length ? active.join(', ') : 'Brak dni';
+    }
+
+    function renderScheduleList() {
+      const listEl = document.getElementById('schedList');
+      const enChk = document.getElementById('schedEnabledCheck');
+      if (enChk) enChk.checked = !!schedState.enabled;
+      if (!listEl) return;
+
+      if (!schedState.rules || schedState.rules.length === 0) {
+        listEl.innerHTML = '<div style="color: var(--text-muted); font-size: 0.82rem; padding: 6px 0;">Brak reguł w harmonogramie. Dodaj pierwszą regułę powyżej.</div>';
+        return;
+      }
+
+      listEl.innerHTML = schedState.rules.map((r, idx) => {
+        const isAct = schedState.enabled && (idx === schedState.active_idx);
+        const targets = [];
+        if (r.co >= 40) targets.push(`C.O.: <strong>${r.co}°C</strong>`);
+        if (r.v1 >= 15) targets.push(`Zawór: <strong>${r.v1}°C</strong>`);
+        const lbl = r.lbl ? `<strong style="color:#f8fafc;">${r.lbl}</strong> &bull; ` : '';
+        return `
+          <div class="sched-row ${isAct ? 'active' : ''}" style="opacity:${r.en ? '1' : '0.55'};">
+            <div>
+              <div>${lbl}<span style="color:#93c5fd;font-weight:700;">${minToTimeStr(r.start)} – ${minToTimeStr(r.end)}</span> <span style="color:var(--text-muted);font-size:0.78rem;">(${formatDaysMask(r.days)})</span></div>
+              <div style="margin-top:3px;color:#cbd5e1;font-size:0.8rem;">${targets.join(' &nbsp;|&nbsp; ')} ${isAct ? '&nbsp;<span class="pill on" style="font-size:0.68rem;">AKTYWNA TERAZ</span>' : ''}</div>
+            </div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;">
+              <button type="button" class="log-btn" onclick="toggleScheduleRule(${idx})">${r.en ? '⏸️ Wył' : '▶️ Wł'}</button>
+              <button type="button" class="log-btn" onclick="editScheduleRule(${idx})">✏️ Edytuj</button>
+              <button type="button" class="log-btn" onclick="deleteScheduleRule(${idx})">🗑️ Usuń</button>
+            </div>
+          </div>`;
+      }).join('');
+    }
+
+    function updateScheduleStatusUI(d) {
+      const badge = document.getElementById('schedClockBadge');
+      const info = document.getElementById('schedActiveInfo');
+      if (badge && d.sched_time) {
+        const ok = (d.sched_time !== '--:--');
+        badge.className = ok ? 'pill on' : 'pill off';
+        badge.innerText = `🕒 ${d.sched_time} (${d.sched_time_src || ''})`;
+      }
+      if (!autoTimeSynced && d.sched_time_src === 'Brak czasu') {
+        autoTimeSynced = true;
+        syncBrowserTime(false);
+      }
+      if (typeof d.sched_active_idx === 'number') {
+        const changed = (schedState.active_idx !== d.sched_active_idx || schedState.enabled !== !!d.sched_enabled);
+        schedState.active_idx = d.sched_active_idx;
+        schedState.enabled = !!d.sched_enabled;
+        if (info) {
+          if (!d.sched_enabled) {
+            info.innerText = 'Harmonogram wyłączony';
+          } else if (d.sched_active_idx >= 0 && schedState.rules[d.sched_active_idx]) {
+            const r = schedState.rules[d.sched_active_idx];
+            info.innerHTML = `<span style="color:#4ade80;">Aktywna reguła #${d.sched_active_idx + 1}: ${r.lbl || (minToTimeStr(r.start) + '-' + minToTimeStr(r.end))}</span>`;
+          } else {
+            info.innerText = 'Oczekiwanie na okno czasowe z harmonogramu';
+          }
+        }
+        if (changed && schedLoaded) renderScheduleList();
+      }
+    }
+
+    async function fetchSchedule() {
+      try {
+        const res = await fetchWithTimeout('/api/schedule');
+        if (!res.ok) return;
+        const data = await res.json();
+        schedState.enabled = !!data.enabled;
+        schedState.rules = Array.isArray(data.rules) ? data.rules : [];
+        schedState.active_idx = typeof data.active_idx === 'number' ? data.active_idx : -1;
+        schedLoaded = true;
+        renderScheduleList();
+      } catch (e) {}
+    }
+
+    async function saveScheduleToDevice() {
+      const toast = document.getElementById('schedToast');
+      const payload = JSON.stringify({ enabled: schedState.enabled, rules: schedState.rules });
+      try {
+        const res = await fetchWithTimeout('/api/schedule', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: `data=${encodeURIComponent(payload)}`
+        }, 6000);
+        const r = await res.json();
+        if (toast) {
+          toast.style.display = 'block';
+          toast.className = r.success ? 'toast success' : 'toast error';
+          toast.innerText = r.success ? 'Harmonogram zapisany!' : (r.message || 'Błąd zapisu');
+          setTimeout(() => { toast.style.display = 'none'; }, 4000);
+        }
+        if (r.success) await fetchSchedule();
+      } catch (e) {}
+    }
+
+    async function toggleMasterSchedule() {
+      schedState.enabled = !!document.getElementById('schedEnabledCheck').checked;
+      await saveScheduleToDevice();
+    }
+
+    async function addOrUpdateScheduleRule() {
+      const start = timeStrToMin(document.getElementById('schedStartInp').value);
+      const end = timeStrToMin(document.getElementById('schedEndInp').value);
+      const coRaw = document.getElementById('schedCoInp').value.trim();
+      const v1Raw = document.getElementById('schedValveInp').value.trim();
+      const lbl = document.getElementById('schedLabelInp').value.trim();
+      const co = coRaw !== '' ? parseInt(coRaw, 10) : -1;
+      const v1 = v1Raw !== '' ? parseInt(v1Raw, 10) : -1;
+
+      if (start === end) {
+        alert('Godzina od i godzina do nie mogą być identyczne.');
+        return;
+      }
+      if (schedFormDaysMask === 0) {
+        alert('Wybierz przynajmniej jeden dzień tygodnia.');
+        return;
+      }
+      if (!(co >= 40 && co <= 85) && !(v1 >= 15 && v1 <= 85)) {
+        alert('Podaj poprawną temperaturę C.O. (40-85°C) lub Zaworu (15-85°C).');
+        return;
+      }
+
+      const rule = {
+        en: true,
+        days: schedFormDaysMask,
+        start: start,
+        end: end,
+        co: (co >= 40 && co <= 85) ? co : -1,
+        v1: (v1 >= 15 && v1 <= 85) ? v1 : -1,
+        lbl: lbl
+      };
+
+      if (schedEditIdx >= 0 && schedEditIdx < schedState.rules.length) {
+        rule.en = schedState.rules[schedEditIdx].en;
+        schedState.rules[schedEditIdx] = rule;
+      } else {
+        if (schedState.rules.length >= 16) {
+          alert('Maksymalna liczba reguł to 16.');
+          return;
+        }
+        schedState.rules.push(rule);
+        if (schedState.rules.length === 1) schedState.enabled = true;
+      }
+      cancelEditScheduleRule();
+      await saveScheduleToDevice();
+    }
+
+    function editScheduleRule(idx) {
+      const r = schedState.rules[idx];
+      if (!r) return;
+      schedEditIdx = idx;
+      document.getElementById('schedStartInp').value = minToTimeStr(r.start);
+      document.getElementById('schedEndInp').value = minToTimeStr(r.end);
+      document.getElementById('schedCoInp').value = r.co >= 40 ? r.co : '';
+      document.getElementById('schedValveInp').value = r.v1 >= 15 ? r.v1 : '';
+      document.getElementById('schedLabelInp').value = r.lbl || '';
+      schedFormDaysMask = r.days || 127;
+      renderSchedDaysBar();
+      document.getElementById('schedSaveRuleBtn').innerText = '💾 Zapisz zmianę';
+      document.getElementById('schedCancelEditBtn').style.display = 'inline-block';
+    }
+
+    function cancelEditScheduleRule() {
+      schedEditIdx = -1;
+      document.getElementById('schedSaveRuleBtn').innerText = '➕ Dodaj do harmonogramu';
+      document.getElementById('schedCancelEditBtn').style.display = 'none';
+    }
+
+    async function toggleScheduleRule(idx) {
+      if (!schedState.rules[idx]) return;
+      schedState.rules[idx].en = !schedState.rules[idx].en;
+      await saveScheduleToDevice();
+    }
+
+    async function deleteScheduleRule(idx) {
+      schedState.rules.splice(idx, 1);
+      if (schedEditIdx === idx) cancelEditScheduleRule();
+      await saveScheduleToDevice();
+    }
+
+    async function syncBrowserTime(showToast) {
+      const localEpoch = Math.floor(Date.now() / 1000) - new Date().getTimezoneOffset() * 60;
+      try {
+        const res = await fetchWithTimeout('/api/time', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: `local_epoch=${localEpoch}`
+        });
+        if (res.ok && showToast) {
+          const toast = document.getElementById('schedToast');
+          if (toast) {
+            toast.style.display = 'block';
+            toast.className = 'toast success';
+            toast.innerText = 'Zsynchronizowano czas z urządzenia!';
+            setTimeout(() => { toast.style.display = 'none'; }, 3500);
+          }
+          await fetchStatus();
+        }
+      } catch (e) {}
+    }
+
+    renderSchedDaysBar();
     pollDashboard();
   </script>
 </body>

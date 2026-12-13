@@ -56,7 +56,7 @@ inline bool parseMiThermometerData(const uint8_t *p, size_t len, BleSensorData &
 #include <NimBLEDevice.h>
 
 // Pojedynczy wpis w buforze historii odczytów BLE (8 bajtów)
-// 1440 próbek * 8 B = 11.25 KB RAM (24h przy interwale 1 min / 10 dni przy 10 min)
+// 480 próbek * 8 B = 3.75 KB RAM (8h przy interwale 1 min / 40h przy 5 min)
 struct BleHistoryPoint {
     uint32_t timestampSec;
     int16_t tempX100;
@@ -66,7 +66,7 @@ struct BleHistoryPoint {
 
 class BleThermometer {
 public:
-    static const size_t HISTORY_CAPACITY = 1440;
+    static const size_t HISTORY_CAPACITY = 480;
 
 private:
     BleSensorData data;
@@ -208,10 +208,9 @@ private:
         pBLEScan->setMaxResults(0);         // Nie buforuj zbędnych wyników w pamięci RAM
 
         // Parametry koegzystencji w milisekundach (NimBLE v2):
-        // Interwał 100 ms (okres beaconów WiFi AP), okno nasłuchu BLE 55 ms (55% czasu) —
-        // maksymalizuje niezawodność odbioru co 1 minutę, zostawiając 45 ms na cykl dla WiFi.
+        // Interwał 100 ms, okno nasłuchu BLE 35 ms (35% czasu) — zostawia 65% czasu dla WiFi STA/AP.
         pBLEScan->setInterval(100);
-        pBLEScan->setWindow(55);
+        pBLEScan->setWindow(35);
     }
 
 public:
@@ -333,11 +332,15 @@ public:
         scanNowRequested = false;
         retryScheduled = false;
         if (!isScanning) return;
-        NimBLEDevice::getScan()->stop();
-        isScanning = false;
         if (NimBLEDevice::isInitialized()) {
-            NimBLEDevice::deinit(true);
-            Serial.printf("[BLE] Zwolniono stos NimBLE po skanowaniu (wolny RAM: %lu B)\n", (unsigned long)ESP.getFreeHeap());
+            NimBLEDevice::getScan()->stop();
+            isScanning = false;
+            if (ESP.getFreeHeap() < 28000) {
+                NimBLEDevice::deinit(true);
+                Serial.printf("[BLE] Zwolniono stos NimBLE dla ochrony RAM (free: %lu B)\n", (unsigned long)ESP.getFreeHeap());
+            }
+        } else {
+            isScanning = false;
         }
     }
 

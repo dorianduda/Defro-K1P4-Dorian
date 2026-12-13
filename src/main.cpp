@@ -26,8 +26,8 @@
 #include "tech_protocol.h"
 #include "web_page_gz.h"
 #include "ble_thermometer.h"
-#include "firebase_sync.h"
-#include "mqtt_sync.h"
+#include "schedule_manager.h"
+#include <time.h>
 
 #if defined(ESP32)
 // Rekurencyjny muteks FreeRTOS chroniący współdzielony stan (parser, kolejka, LittleFS)
@@ -56,10 +56,10 @@ struct StateLock {
 };
 #endif
 
-// Trwałe archiwum błędów CRC w pamięci Flash (LittleFS: 2 x 256 KB = 512 KB)
+// Trwałe archiwum błędów CRC w pamięci Flash (LittleFS: 2 x 128 KB = 256 KB max)
 static const char* CRC_LOG_FILE = "/crc_errors.txt";
 static const char* CRC_LOG_PREV = "/crc_errors.prev.txt";
-static const size_t CRC_LOG_MAX_BYTES = 262144;
+static const size_t CRC_LOG_MAX_BYTES = 131072;
 bool fsReady = false;
 bool wroteBootBanner = false;
 uint32_t lastFlushedErrorId = 0;
@@ -68,6 +68,34 @@ uint32_t flashErrorsBytes = 0;
 
 // Trwała konfiguracja nastaw palnika i kotła (LittleFS)
 static const char* BOILER_SETTINGS_FILE = "/boiler_settings.json";
+static const char* SCHEDULE_FILE = "/schedule.json";
+
+ScheduleManager scheduleMgr;
+int lastActiveScheduleIdx = -1;
+bool manualClockSet = false;
+uint32_t manualBaseUnixLocal = 0;
+uint32_t manualSetMs = 0;
+
+void loadSchedule() {
+    if (!fsReady || !LittleFS.exists(SCHEDULE_FILE)) return;
+    File f = LittleFS.open(SCHEDULE_FILE, "r");
+    if (!f) return;
+    String content = f.readString();
+    f.close();
+    if (scheduleMgr.parseJsonPayload(content)) {
+        Serial.printf("[SCHED] Załadowano harmonogram: %s, reguł: %u\n",
+                      scheduleMgr.scheduleEnabled ? "WŁĄCZONY" : "WYŁĄCZONY",
+                      (unsigned int)scheduleMgr.ruleCount);
+    }
+}
+
+void saveSchedule() {
+    if (!fsReady) return;
+    File f = LittleFS.open(SCHEDULE_FILE, "w");
+    if (!f) return;
+    f.print(scheduleMgr.serializeJson());
+    f.close();
+}
 
 struct BoilerSettings {
     int czasPodawania = 12;         // [s] domyślnie 12
@@ -87,17 +115,6 @@ struct BoilerSettings {
     bool wifiStaEnabled = true;     // Włączenie połączenia z domowym routerem WiFi
     char wifiSsid[33] = "";         // SSID domowego routera WiFi (pusty = tylko AP)
     char wifiPass[65] = "";         // Hasło domowego routera WiFi
-    bool cloudEnabled = false;      // Włączenie synchronizacji z Firebase RTDB
-    char fbUrl[128] = "";           // URL bazy Firebase Realtime Database
-    char fbSecret[64] = "";         // Token / Secret Firebase (opcjonalny)
-    uint16_t fbHistIntervalMin = 1; // Interwał zapisu historii do Firebase (min, 0 = wył.)
-    bool mqttEnabled = false;       // Włączenie MQTT
-    char mqttHost[65] = "";         // Adres brokera MQTT
-    uint16_t mqttPort = 1883;       // Port brokera MQTT
-    bool mqttTls = false;           // Szyfrowanie TLS/SSL dla MQTT
-    char mqttUser[33] = "";         // Użytkownik MQTT (opcjonalny)
-    char mqttPass[65] = "";         // Hasło MQTT (opcjonalne)
-    char mqttPrefix[33] = "defro_k1p4"; // Prefiks tematów MQTT
 };
 BoilerSettings boilerSettings;
 
@@ -169,26 +186,13 @@ void loadBoilerSettings() {
     parseBool("\"wifiStaEnabled\"", boilerSettings.wifiStaEnabled);
     parseStr("\"wifiSsid\"", boilerSettings.wifiSsid, sizeof(boilerSettings.wifiSsid));
     parseStr("\"wifiPass\"", boilerSettings.wifiPass, sizeof(boilerSettings.wifiPass));
-    parseBool("\"cloudEnabled\"", boilerSettings.cloudEnabled);
-    parseStr("\"fbUrl\"", boilerSettings.fbUrl, sizeof(boilerSettings.fbUrl));
-    parseStr("\"fbSecret\"", boilerSettings.fbSecret, sizeof(boilerSettings.fbSecret));
-    int tmp = boilerSettings.fbHistIntervalMin;
-    parseVal("\"fbHistIntervalMin\"", tmp); if (tmp >= 0 && tmp <= 1440) boilerSettings.fbHistIntervalMin = (uint16_t)tmp;
-    parseBool("\"mqttEnabled\"", boilerSettings.mqttEnabled);
-    parseStr("\"mqttHost\"", boilerSettings.mqttHost, sizeof(boilerSettings.mqttHost));
-    tmp = boilerSettings.mqttPort;
-    parseVal("\"mqttPort\"", tmp); if (tmp > 0 && tmp <= 65535) boilerSettings.mqttPort = (uint16_t)tmp;
-    parseBool("\"mqttTls\"", boilerSettings.mqttTls);
-    parseStr("\"mqttUser\"", boilerSettings.mqttUser, sizeof(boilerSettings.mqttUser));
-    parseStr("\"mqttPass\"", boilerSettings.mqttPass, sizeof(boilerSettings.mqttPass));
-    parseStr("\"mqttPrefix\"", boilerSettings.mqttPrefix, sizeof(boilerSettings.mqttPrefix));
 }
 
 void saveBoilerSettings() {
     if (!fsReady) return;
     File f = LittleFS.open(BOILER_SETTINGS_FILE, "w");
     if (!f) return;
-    f.printf("{\"czasPodawania\":%d,\"przerwaPodawania\":%d,\"silaNadmuchu\":%d,\"pracaPodtrzymania\":%d,\"przerwaPodtrzymania\":%d,\"wentylatorPraca\":%d,\"wentylatorPrzerwa\":%d,\"histerezaCO\":%d,\"histerezaCWU\":%d,\"tempZalaczeniaPomp\":%d,\"bleMac\":\"%s\",\"bleIntervalMin\":%d,\"bleEnabled\":%s,\"emulateReg\":%s,\"wifiStaEnabled\":%s,\"wifiSsid\":\"%s\",\"wifiPass\":\"%s\",\"cloudEnabled\":%s,\"fbUrl\":\"%s\",\"fbSecret\":\"%s\",\"fbHistIntervalMin\":%u,\"mqttEnabled\":%s,\"mqttHost\":\"%s\",\"mqttPort\":%u,\"mqttTls\":%s,\"mqttUser\":\"%s\",\"mqttPass\":\"%s\",\"mqttPrefix\":\"%s\"}\n",
+    f.printf("{\"czasPodawania\":%d,\"przerwaPodawania\":%d,\"silaNadmuchu\":%d,\"pracaPodtrzymania\":%d,\"przerwaPodtrzymania\":%d,\"wentylatorPraca\":%d,\"wentylatorPrzerwa\":%d,\"histerezaCO\":%d,\"histerezaCWU\":%d,\"tempZalaczeniaPomp\":%d,\"bleMac\":\"%s\",\"bleIntervalMin\":%d,\"bleEnabled\":%s,\"emulateReg\":%s,\"wifiStaEnabled\":%s,\"wifiSsid\":\"%s\",\"wifiPass\":\"%s\"}\n",
              boilerSettings.czasPodawania,
              boilerSettings.przerwaPodawania,
              boilerSettings.silaNadmuchu,
@@ -205,18 +209,7 @@ void saveBoilerSettings() {
              boilerSettings.emulateReg ? "true" : "false",
              boilerSettings.wifiStaEnabled ? "true" : "false",
              boilerSettings.wifiSsid,
-             boilerSettings.wifiPass,
-             boilerSettings.cloudEnabled ? "true" : "false",
-             boilerSettings.fbUrl,
-             boilerSettings.fbSecret,
-             boilerSettings.fbHistIntervalMin,
-             boilerSettings.mqttEnabled ? "true" : "false",
-             boilerSettings.mqttHost,
-             boilerSettings.mqttPort,
-             boilerSettings.mqttTls ? "true" : "false",
-             boilerSettings.mqttUser,
-             boilerSettings.mqttPass,
-             boilerSettings.mqttPrefix);
+             boilerSettings.wifiPass);
     f.close();
 }
 
@@ -278,8 +271,6 @@ TechProtocolParser parser;
 WebServerClass server(80);
 DNSServer dnsServer;
 BleThermometer bleSensor;
-FirebaseSync firebaseSync;
-MqttSync mqttSync;
 
 // ============================================================================
 // WATCHDOG I AUTO-NAPRAWA SYSTEMU (ESP32-C3 / ESP8266)
@@ -329,6 +320,12 @@ MqttSync mqttSync;
           case ARDUINO_EVENT_WIFI_AP_STADISCONNECTED:
               Serial.printf("[WIFI EVT] Klient rozłączony (stacje: %u)\n", WiFi.softAPgetStationNum());
               break;
+          case ARDUINO_EVENT_WIFI_STA_GOT_IP:
+              Serial.printf("[WIFI STA] Połączono z routerem! IP: http://%s\n", WiFi.localIP().toString().c_str());
+              break;
+          case ARDUINO_EVENT_WIFI_STA_DISCONNECTED:
+              Serial.println("[WIFI STA] Rozłączono z routerem");
+              break;
           default:
               break;
       }
@@ -369,6 +366,7 @@ bool startSoftAPAndDNS() {
     esp_wifi_set_ps(WIFI_PS_NONE);
     bool apOk = (strlen(AP_PASS) >= 8) ? WiFi.softAP(AP_SSID, AP_PASS, 1, 0, 4) : WiFi.softAP(AP_SSID, nullptr, 1, 0, 4);
     WiFi.setSleep(false);
+    // ESP32-C3 SuperMini: 13 dBm zapobiega przesterowaniu anteny ceramicznej i spadkom LDO (wyższe dBm ukrywa AP i blokuje STA)
     WiFi.setTxPower(WIFI_POWER_13dBm);
     if (apOk) {
         apRunning = true;
@@ -518,6 +516,122 @@ void executePendingCommands() {
 }
 
 // ============================================================================
+// AUTOMATYCZNE WYKONYWANIE HARMONOGRAMU (CO ORAZ ZAWÓR 3-/4-DROŻNY)
+// ============================================================================
+
+bool getCurrentClock(int &wday, int &hour, int &minute, const char* &source) {
+    time_t nowSec = time(nullptr);
+    if (nowSec > 1700000000L) {
+        struct tm tmNow;
+        localtime_r(&nowSec, &tmNow);
+        wday = tmNow.tm_wday;
+        hour = tmNow.tm_hour;
+        minute = tmNow.tm_min;
+        source = "NTP";
+        return true;
+    }
+    if (parser.data.isConnected && parser.data.boilerHour >= 0 && parser.data.boilerMinute >= 0 &&
+        (millis() - parser.data.lastBoilerTimeMs) < 120000UL) {
+        wday = (parser.data.boilerWday >= 0 && parser.data.boilerWday <= 6) ? parser.data.boilerWday : 1;
+        hour = parser.data.boilerHour;
+        minute = parser.data.boilerMinute;
+        source = "Kocioł";
+        return true;
+    }
+    if (manualClockSet) {
+        uint32_t elapsedSec = (millis() - manualSetMs) / 1000UL;
+        uint32_t localSec = manualBaseUnixLocal + elapsedSec;
+        uint32_t secOfDay = localSec % 86400UL;
+        hour = (int)(secOfDay / 3600UL);
+        minute = (int)((secOfDay % 3600UL) / 60UL);
+        wday = (int)(((localSec / 86400UL) + 4UL) % 7UL);
+        source = "Przeglądarka";
+        return true;
+    }
+    wday = 0;
+    hour = 0;
+    minute = 0;
+    source = "Brak czasu";
+    return false;
+}
+
+void applyScheduleNow(bool forceApply = false) {
+    if (!scheduleMgr.scheduleEnabled) {
+        lastActiveScheduleIdx = -1;
+        return;
+    }
+    int wday = 0, hour = 0, minute = 0;
+    const char *src = nullptr;
+    if (!getCurrentClock(wday, hour, minute, src)) {
+        return;
+    }
+
+    uint16_t minOfDay = (uint16_t)(hour * 60 + minute);
+    int activeIdx = scheduleMgr.findActiveRuleIndex(wday, minOfDay);
+    if (activeIdx < 0) {
+        lastActiveScheduleIdx = -1;
+        return;
+    }
+
+    if (activeIdx == lastActiveScheduleIdx && !forceApply) {
+        return;
+    }
+
+    if (!parser.data.isConnected) {
+        return;
+    }
+
+    const ScheduleRule &r = scheduleMgr.rules[activeIdx];
+    if (r.tempCO >= 40 && r.tempCO <= 85 && (int)parser.data.tempCOSet != r.tempCO) {
+        queueWriteCommand(REG_WRITE_TEMP_CO_REG, (uint16_t)r.tempCO);
+        if (emulateRoomReg) {
+            targetCOSet = r.tempCO;
+            targetCOExpiry = millis() + 15000;
+        }
+        Serial.printf("[SCHED] Reguła #%d (%02d:%02d %s) -> Zadana CO=%d°C\n",
+                      activeIdx + 1, hour, minute, src, (int)r.tempCO);
+    }
+
+    if (r.tempValve1 >= 15 && r.tempValve1 <= 85 && (int)parser.data.tempZawor1Set != r.tempValve1) {
+        queueWriteCommand(REG_WRITE_VALVE_INDEX, 0x0001, REG_WRITE_TEMP_VALVE1_REG, (uint16_t)r.tempValve1);
+        if (emulateRoomReg) {
+            targetValve1Set = r.tempValve1;
+            targetValve1Expiry = millis() + 15000;
+        }
+        Serial.printf("[SCHED] Reguła #%d (%02d:%02d %s) -> Zadana Zaworu 1=%d°C\n",
+                      activeIdx + 1, hour, minute, src, (int)r.tempValve1);
+    }
+
+    lastActiveScheduleIdx = activeIdx;
+}
+
+String buildScheduleStatusJson() {
+    int wday = 0, hour = 0, minute = 0;
+    const char *src = nullptr;
+    bool timeOk = getCurrentClock(wday, hour, minute, src);
+    int activeIdx = timeOk ? scheduleMgr.findActiveRuleIndex(wday, (uint16_t)(hour * 60 + minute)) : -1;
+
+    char timeBuf[8];
+    if (timeOk) snprintf(timeBuf, sizeof(timeBuf), "%02d:%02d", hour, minute);
+    else snprintf(timeBuf, sizeof(timeBuf), "--:--");
+
+    String sched = scheduleMgr.serializeJson();
+    // Doklejamy metadane czasu i aktywnej reguły przed końcowym '}'
+    String prefix = "{\"time_ok\":";
+    prefix += timeOk ? "true" : "false";
+    prefix += ",\"time_str\":\"";
+    prefix += timeBuf;
+    prefix += "\",\"time_src\":\"";
+    prefix += src;
+    prefix += "\",\"wday\":";
+    prefix += String(wday);
+    prefix += ",\"active_idx\":";
+    prefix += String(activeIdx);
+    prefix += ",";
+    return prefix + sched.substring(1);
+}
+
+// ============================================================================
 // OBSŁUGA STRONY WWW I API (WSPÓLNA LOGIKA + ASYNC ESP32 / SYNC ESP8266)
 // ============================================================================
 
@@ -530,7 +644,7 @@ String buildStatusJson() {
     bleSensor.getDataCopy(bData);
 
     String json;
-    json.reserve(1650);
+    json.reserve(2200);
     json = "{";
     json += "\"connected\":" + String(isAlive ? "true" : "false") + ",";
     json += "\"device\":\"" DEVICE_CHIP_NAME "\",";
@@ -591,19 +705,6 @@ String buildStatusJson() {
     json += "\"sta_ip\":\"" + (WiFi.status() == WL_CONNECTED ? WiFi.localIP().toString() : String("")) + "\",";
     json += "\"wifi_enabled\":" + String(boilerSettings.wifiStaEnabled ? "true" : "false") + ",";
     json += "\"wifi_ssid\":\"" + String(boilerSettings.wifiSsid) + "\",";
-    json += "\"cloud_enabled\":" + String(boilerSettings.cloudEnabled ? "true" : "false") + ",";
-    json += "\"fb_connected\":" + String(firebaseSync.isConnected() ? "true" : "false") + ",";
-    json += "\"fb_url\":\"" + String(boilerSettings.fbUrl) + "\",";
-    json += "\"fb_hist_interval\":" + String(boilerSettings.fbHistIntervalMin) + ",";
-    json += "\"fb_err\":\"" + firebaseSync.getLastError() + "\",";
-    json += "\"mqtt_enabled\":" + String(boilerSettings.mqttEnabled ? "true" : "false") + ",";
-    json += "\"mqtt_connected\":" + String(mqttSync.isConnected() ? "true" : "false") + ",";
-    json += "\"mqtt_host\":\"" + String(boilerSettings.mqttHost) + "\",";
-    json += "\"mqtt_port\":" + String(boilerSettings.mqttPort) + ",";
-    json += "\"mqtt_tls\":" + String(boilerSettings.mqttTls ? "true" : "false") + ",";
-    json += "\"mqtt_user\":\"" + String(boilerSettings.mqttUser) + "\",";
-    json += "\"mqtt_prefix\":\"" + String(boilerSettings.mqttPrefix) + "\",";
-    json += "\"mqtt_err\":\"" + mqttSync.lastError() + "\",";
 #else
     json += "\"ble_available\":false,";
     json += "\"ota_available\":false,";
@@ -624,12 +725,37 @@ String buildStatusJson() {
     json += "\"ble_last_sec\":" + String((bData.lastSeenMs > 0 && millis() >= bData.lastSeenMs) ? (millis() - bData.lastSeenMs) / 1000 : 0) + ",";
     json += "\"ble_history_count\":" + String((uint32_t)bleSensor.getHistoryCount()) + ",";
     json += "\"ble_history_cap\":" + String((uint32_t)bleSensor.getHistoryCapacity()) + ",";
+    char alarmLabel[16];
+    tech_alarm_code_str(d.activeAlarmCode, alarmLabel, sizeof(alarmLabel));
+    json += "\"alarm_active\":" + String((isAlive && d.alarmActive) ? "true" : "false") + ",";
+    json += "\"alarm_code\":" + String(d.activeAlarmCode) + ",";
+    json += "\"alarm_label\":\"" + String(alarmLabel) + "\",";
+    json += "\"alarm_title\":\"" + String(tech_alarm_title_str(d.activeAlarmCode)) + "\",";
+    json += "\"alarm_count\":" + String(parser.alarmLogger.getTotalCount()) + ",";
+    json += "\"reg_16b4\":" + String(d.rawReg16B4) + ",";
+    json += "\"reg_183c\":" + String(d.rawReg183C) + ",";
+    {
+        int wday = 0, hour = 0, minute = 0;
+        const char *src = nullptr;
+        bool timeOk = getCurrentClock(wday, hour, minute, src);
+        int activeIdx = timeOk ? scheduleMgr.findActiveRuleIndex(wday, (uint16_t)(hour * 60 + minute)) : -1;
+        char tBuf[8];
+        if (timeOk) snprintf(tBuf, sizeof(tBuf), "%02d:%02d", hour, minute);
+        else snprintf(tBuf, sizeof(tBuf), "--:--");
+        json += "\"sched_enabled\":" + String(scheduleMgr.scheduleEnabled ? "true" : "false") + ",";
+        json += "\"sched_active_idx\":" + String(activeIdx) + ",";
+        json += "\"sched_time\":\"" + String(tBuf) + "\",";
+        json += "\"sched_time_src\":\"" + String(src) + "\",";
+        json += "\"sched_wday\":" + String(wday) + ",";
+    }
     json += "\"frame_count\":" + String(d.frameCount) + ",";
     json += "\"error_count\":" + String(d.errorCount) + ",";
     json += "\"overflow_count\":" + String(d.overflowCount) + ",";
     json += "\"flash_bytes\":" + String(flashErrorsBytes) + ",";
     json += "\"uptime_sec\":" + String((uint32_t)(millis() / 1000)) + ",";
-    json += "\"raw_hex\":\"" + d.lastRawHex + "\"";
+    json += "\"raw_hex\":\"";
+    json += d.lastRawHex;
+    json += "\"";
     json += "}";
     return json;
 }
@@ -873,9 +999,8 @@ String applySetParams(THasArg hasArg, TGetArg getArg) {
         Serial.println("[BLE] Zdalne wymuszenie skanowania BLE (ble_scan=1)");
     }
 
-    // 9. Konfiguracja WiFi STA oraz chmury Firebase (ESP32-C3)
+    // 9. Konfiguracja połączenia z domowym WiFi STA (ESP32-C3)
     bool wifiStaChanged = false;
-    bool fbChanged = false;
     if (hasArg("wifi_enabled")) {
         bool en = (getArg("wifi_enabled") == "1" || getArg("wifi_enabled") == "true");
         if (en != boilerSettings.wifiStaEnabled) {
@@ -903,121 +1028,8 @@ String applySetParams(THasArg hasArg, TGetArg getArg) {
             wifiStaChanged = true;
         }
     }
-    if (hasArg("cloud_enabled")) {
-        bool en = (getArg("cloud_enabled") == "1" || getArg("cloud_enabled") == "true");
-        if (boilerSettings.cloudEnabled != en) {
-            boilerSettings.cloudEnabled = en;
-            hasChange = true;
-            fbChanged = true;
-        }
-    }
-    if (hasArg("fb_url")) {
-        String u = getArg("fb_url");
-        u.trim();
-        if (u != boilerSettings.fbUrl) {
-            strncpy(boilerSettings.fbUrl, u.c_str(), sizeof(boilerSettings.fbUrl) - 1);
-            boilerSettings.fbUrl[sizeof(boilerSettings.fbUrl) - 1] = '\0';
-            hasChange = true;
-            fbChanged = true;
-        }
-    }
-    if (hasArg("fb_secret")) {
-        String sec = getArg("fb_secret");
-        sec.trim();
-        if (sec.length() > 0 && sec != boilerSettings.fbSecret) {
-            strncpy(boilerSettings.fbSecret, sec.c_str(), sizeof(boilerSettings.fbSecret) - 1);
-            boilerSettings.fbSecret[sizeof(boilerSettings.fbSecret) - 1] = '\0';
-            hasChange = true;
-            fbChanged = true;
-        }
-    }
-    if (hasArg("fb_hist_interval")) {
-        int iv = getArg("fb_hist_interval").toInt();
-        if (iv >= 0 && iv <= 1440 && (uint16_t)iv != boilerSettings.fbHistIntervalMin) {
-            boilerSettings.fbHistIntervalMin = (uint16_t)iv;
-            hasChange = true;
-        }
-    }
     if (wifiStaChanged) {
         pendingWifiApplyMs = millis() + 400; // Odroczone o 400ms, aby HTTP 200 zdążył dotrzeć do przeglądarki
-    }
-    if (fbChanged) {
-        firebaseSync.configure(boilerSettings.cloudEnabled, boilerSettings.fbUrl, boilerSettings.fbSecret);
-        if (boilerSettings.cloudEnabled) {
-            firebaseSync.forceImmediatePush();
-        }
-    }
-
-    bool mqttChanged = false;
-    if (hasArg("mqtt_enabled")) {
-        String v = getArg("mqtt_enabled");
-        bool en = (v == "1" || v == "true");
-        if (en != boilerSettings.mqttEnabled) {
-            boilerSettings.mqttEnabled = en;
-            hasChange = true;
-            mqttChanged = true;
-        }
-    }
-    if (hasArg("mqtt_host")) {
-        String h = getArg("mqtt_host");
-        h.trim();
-        if (h != boilerSettings.mqttHost) {
-            strncpy(boilerSettings.mqttHost, h.c_str(), sizeof(boilerSettings.mqttHost) - 1);
-            boilerSettings.mqttHost[sizeof(boilerSettings.mqttHost) - 1] = '\0';
-            hasChange = true;
-            mqttChanged = true;
-        }
-    }
-    if (hasArg("mqtt_port")) {
-        int p = getArg("mqtt_port").toInt();
-        if (p > 0 && p <= 65535 && (uint16_t)p != boilerSettings.mqttPort) {
-            boilerSettings.mqttPort = (uint16_t)p;
-            hasChange = true;
-            mqttChanged = true;
-        }
-    }
-    if (hasArg("mqtt_tls")) {
-        String v = getArg("mqtt_tls");
-        bool tls = (v == "1" || v == "true");
-        if (tls != boilerSettings.mqttTls) {
-            boilerSettings.mqttTls = tls;
-            hasChange = true;
-            mqttChanged = true;
-        }
-    }
-    if (hasArg("mqtt_user")) {
-        String u = getArg("mqtt_user");
-        u.trim();
-        if (u != boilerSettings.mqttUser) {
-            strncpy(boilerSettings.mqttUser, u.c_str(), sizeof(boilerSettings.mqttUser) - 1);
-            boilerSettings.mqttUser[sizeof(boilerSettings.mqttUser) - 1] = '\0';
-            hasChange = true;
-            mqttChanged = true;
-        }
-    }
-    if (hasArg("mqtt_pass")) {
-        String p = getArg("mqtt_pass");
-        if (p.length() > 0 && p != boilerSettings.mqttPass) {
-            strncpy(boilerSettings.mqttPass, p.c_str(), sizeof(boilerSettings.mqttPass) - 1);
-            boilerSettings.mqttPass[sizeof(boilerSettings.mqttPass) - 1] = '\0';
-            hasChange = true;
-            mqttChanged = true;
-        }
-    }
-    if (hasArg("mqtt_prefix")) {
-        String px = getArg("mqtt_prefix");
-        px.trim();
-        if (px.length() > 0 && px != boilerSettings.mqttPrefix) {
-            strncpy(boilerSettings.mqttPrefix, px.c_str(), sizeof(boilerSettings.mqttPrefix) - 1);
-            boilerSettings.mqttPrefix[sizeof(boilerSettings.mqttPrefix) - 1] = '\0';
-            hasChange = true;
-            mqttChanged = true;
-        }
-    }
-    if (mqttChanged) {
-        mqttSync.configure(boilerSettings.mqttEnabled, boilerSettings.mqttHost, boilerSettings.mqttPort,
-                           boilerSettings.mqttTls, boilerSettings.mqttUser, boilerSettings.mqttPass,
-                           boilerSettings.mqttPrefix);
     }
 
     if (hasChange) {
@@ -1066,13 +1078,23 @@ void flushErrorsToFlash(bool force) {
 
         uint32_t now = millis();
         bool nearFull = (pending >= ErrorLogger::CAPACITY - 4);
-        bool postTxQuiet = (lastTxEndTime > 0) && ((now - lastTxEndTime) <= 8) &&
-                           (pending >= 4 || (now - lastFlashFlushMs) >= 15000);
-        bool busIdle = (now - parser.data.lastFrameTime >= 1500) && ((now - lastFlashFlushMs) >= 5000);
-        if (!nearFull && !postTxQuiet && !busIdle) return;
+        bool busIdle = (now - parser.data.lastFrameTime >= 2000) && (now - lastTxEndTime >= 2000) && ((now - lastFlashFlushMs) >= 30000);
+        if (!nearFull && !busIdle) return;
     }
 
     do {
+#if defined(ESP32)
+        // Ochrona pamięci Flash: zostaw min. 40 KB wolnego miejsca na ustawienia i harmonogram
+        size_t totalB = LittleFS.totalBytes();
+        size_t usedB = LittleFS.usedBytes();
+        if (totalB > usedB && (totalB - usedB) < 40960) {
+            if (LittleFS.exists(CRC_LOG_PREV)) {
+                LittleFS.remove(CRC_LOG_PREV);
+            } else if (LittleFS.exists(CRC_LOG_FILE)) {
+                LittleFS.remove(CRC_LOG_FILE);
+            }
+        }
+#endif
         if (getFsFileSize(CRC_LOG_FILE) >= CRC_LOG_MAX_BYTES) {
             LittleFS.remove(CRC_LOG_PREV);
             LittleFS.rename(CRC_LOG_FILE, CRC_LOG_PREV);
@@ -1086,7 +1108,8 @@ void flushErrorsToFlash(bool force) {
         File f = LittleFS.open(CRC_LOG_FILE, "a");
         if (!f) break;
         if (!wroteBootBanner) {
-            f.printf("# --- Sesja Wemos (t=+%lus, F_CPU=%uMHz) ---\n",
+            f.printf("# --- Sesja %s (t=+%lus, F_CPU=%uMHz) ---\n",
+                     DEVICE_CHIP_NAME,
                      (unsigned long)(millis() / 1000), (unsigned)(F_CPU / 1000000UL));
             wroteBootBanner = true;
         }
@@ -1099,6 +1122,41 @@ void flushErrorsToFlash(bool force) {
     } while (force && pending > 0);
 
     flashErrorsBytes = calcFlashErrorBytes();
+}
+
+String readRecentErrorsTail(size_t maxBytes = 8192) {
+    if (!fsReady) return "";
+    String out;
+    out.reserve(maxBytes + 64);
+
+    auto appendTailFrom = [&](const char *path, size_t budget) {
+        if (budget == 0 || !LittleFS.exists(path)) return;
+        File f = LittleFS.open(path, "r");
+        if (!f) return;
+        size_t sz = (size_t)f.size();
+        if (sz > budget) {
+            f.seek(sz - budget);
+            // Pomiń uciętą pierwszą linię
+            while (f.available() > 0 && f.read() != '\n') {}
+        }
+        char buf[256];
+        while (f.available() > 0 && out.length() < maxBytes) {
+            size_t toRead = sizeof(buf) - 1;
+            if (out.length() + toRead > maxBytes) toRead = maxBytes - out.length();
+            size_t n = f.read((uint8_t*)buf, toRead);
+            if (n == 0) break;
+            buf[n] = '\0';
+            out += buf;
+        }
+        f.close();
+    };
+
+    size_t currSz = getFsFileSize(CRC_LOG_FILE);
+    if (currSz < maxBytes) {
+        appendTailFrom(CRC_LOG_PREV, maxBytes - currSz);
+    }
+    appendTailFrom(CRC_LOG_FILE, maxBytes);
+    return out;
 }
 
 void performClearErrors() {
@@ -1191,6 +1249,86 @@ void setupWebRoutes() {
             return;
         }
         request->send(200, "application/json", parser.getErrorsJson(since));
+    });
+
+    server.on("/api/errors/recent", HTTP_GET, [](AsyncWebServerRequest *request) {
+        lastHttpActivityMs = millis();
+        StateLock lock(400);
+        if (!lock.locked) {
+            request->send(503, "text/plain; charset=utf-8", "");
+            return;
+        }
+        request->send(200, "text/plain; charset=utf-8", readRecentErrorsTail(3072));
+    });
+
+    server.on("/api/alarms", HTTP_GET, [](AsyncWebServerRequest *request) {
+        lastHttpActivityMs = millis();
+        StateLock lock(400);
+        if (!lock.locked) {
+            request->send(503, "application/json", "{\"error\":\"busy\"}");
+            return;
+        }
+        request->send(200, "application/json", parser.getAlarmsJson());
+    });
+
+    server.on("/api/alarms/clear", HTTP_POST, [](AsyncWebServerRequest *request) {
+        lastHttpActivityMs = millis();
+        StateLock lock(400);
+        if (!lock.locked) {
+            request->send(503, "application/json", "{\"success\":false}");
+            return;
+        }
+        parser.clearAlarms();
+        request->send(200, "application/json", "{\"success\":true}");
+    });
+
+    server.on("/api/schedule", HTTP_GET, [](AsyncWebServerRequest *request) {
+        lastHttpActivityMs = millis();
+        StateLock lock(400);
+        if (!lock.locked) {
+            request->send(503, "application/json", "{\"error\":\"busy\"}");
+            return;
+        }
+        request->send(200, "application/json", buildScheduleStatusJson());
+    });
+
+    server.on("/api/schedule", HTTP_POST, [](AsyncWebServerRequest *request) {
+        lastHttpActivityMs = millis();
+        String dataStr;
+        if (request->hasParam("data", true)) dataStr = request->getParam("data", true)->value();
+        else if (request->hasParam("data")) dataStr = request->getParam("data")->value();
+
+        StateLock lock(500);
+        if (!lock.locked) {
+            request->send(503, "application/json", "{\"success\":false,\"message\":\"Zajety\"}");
+            return;
+        }
+        if (dataStr.length() == 0 || !scheduleMgr.parseJsonPayload(dataStr)) {
+            request->send(400, "application/json", "{\"success\":false,\"message\":\"Nieprawidłowy format harmonogramu\"}");
+            return;
+        }
+        saveSchedule();
+        lastActiveScheduleIdx = -1;
+        applyScheduleNow(true);
+        request->send(200, "application/json", "{\"success\":true}");
+    });
+
+    server.on("/api/time", HTTP_POST, [](AsyncWebServerRequest *request) {
+        lastHttpActivityMs = millis();
+        String epStr;
+        if (request->hasParam("local_epoch", true)) epStr = request->getParam("local_epoch", true)->value();
+        else if (request->hasParam("local_epoch")) epStr = request->getParam("local_epoch")->value();
+        uint32_t ep = (uint32_t)strtoul(epStr.c_str(), nullptr, 10);
+        if (ep < 1700000000UL) {
+            request->send(400, "application/json", "{\"success\":false}");
+            return;
+        }
+        StateLock lock(200);
+        manualBaseUnixLocal = ep;
+        manualSetMs = millis();
+        manualClockSet = true;
+        applyScheduleNow(false);
+        request->send(200, "application/json", "{\"success\":true}");
     });
 
     server.on("/api/errors/archive.txt", HTTP_GET, [](AsyncWebServerRequest *request) {
@@ -1367,7 +1505,10 @@ void setupWebRoutes() {
 
     server.onNotFound([](AsyncWebServerRequest *request) {
         lastHttpActivityMs = millis();
-        if (request->host() != "192.168.4.1") {
+        String host = request->host();
+        bool isLocalAp = (host == "192.168.4.1");
+        bool isLocalSta = (WiFi.status() == WL_CONNECTED && host == WiFi.localIP().toString());
+        if (!isLocalAp && !isLocalSta) {
             sendCaptiveRedirect(request);
         } else {
             request->send(404, "text/plain", "Not found");
@@ -1392,7 +1533,7 @@ void setupArduinoOTA() {
         uint32_t pct = total ? (progress * 100U) / total : 0;
         if (pct != lastPrintPct && (pct % 20 == 0 || pct == 100)) {
             lastPrintPct = pct;
-            Serial.printf("[OTA] Postęp: %u%%\n", pct);
+            Serial.printf("[OTA] Postęp: %lu%%\n", (unsigned long)pct);
         }
     });
     ArduinoOTA.onError([](ota_error_t error) {
@@ -1437,11 +1578,10 @@ void runSystemWatchdogs(uint32_t now) {
     if (now - lastWdtCheck < 5000) return;
     lastWdtCheck = now;
 
-    // 1. Kontrola kondycji punktu dostępowego WiFi SoftAP (lub trybu WIFI_STA)
+    // 1. Kontrola kondycji punktu dostępowego WiFi SoftAP (działa równolegle w WIFI_AP lub WIFI_AP_STA)
     wifi_mode_t curMode = WiFi.getMode();
-    bool staOnlyHealthy = (curMode == WIFI_STA) && (WiFi.status() == WL_CONNECTED);
     bool apHealthy = apRunning && (curMode == WIFI_AP || curMode == WIFI_AP_STA) && (WiFi.softAPIP() == AP_IP);
-    if (!staOnlyHealthy && !apHealthy) {
+    if (!apHealthy) {
         recoverWiFiAP();
     } else {
         consecutiveApFailures = 0;
@@ -1540,6 +1680,48 @@ void handleErrorsApi() {
     server.send(200, "application/json", parser.getErrorsJson(since));
 }
 
+void handleErrorsRecentApi() {
+    server.send(200, "text/plain; charset=utf-8", readRecentErrorsTail(6144));
+}
+
+void handleAlarmsApi() {
+    server.send(200, "application/json", parser.getAlarmsJson());
+}
+
+void handleClearAlarmsApi() {
+    parser.clearAlarms();
+    server.send(200, "application/json", "{\"success\":true}");
+}
+
+void handleScheduleGetApi() {
+    server.send(200, "application/json", buildScheduleStatusJson());
+}
+
+void handleSchedulePostApi() {
+    String dataStr = server.hasArg("data") ? server.arg("data") : "";
+    if (dataStr.length() == 0 || !scheduleMgr.parseJsonPayload(dataStr)) {
+        server.send(400, "application/json", "{\"success\":false,\"message\":\"Nieprawidłowy format harmonogramu\"}");
+        return;
+    }
+    saveSchedule();
+    lastActiveScheduleIdx = -1;
+    applyScheduleNow(true);
+    server.send(200, "application/json", "{\"success\":true}");
+}
+
+void handleTimePostApi() {
+    uint32_t ep = server.hasArg("local_epoch") ? (uint32_t)strtoul(server.arg("local_epoch").c_str(), nullptr, 10) : 0;
+    if (ep < 1700000000UL) {
+        server.send(400, "application/json", "{\"success\":false}");
+        return;
+    }
+    manualBaseUnixLocal = ep;
+    manualSetMs = millis();
+    manualClockSet = true;
+    applyScheduleNow(false);
+    server.send(200, "application/json", "{\"success\":true}");
+}
+
 void handleErrorsArchiveTxt() {
     flushErrorsToFlash(true);
 
@@ -1590,6 +1772,12 @@ void setupWebRoutes() {
     server.on("/api/status", HTTP_GET, handleStatusApi);
     server.on("/api/frames", HTTP_GET, handleFramesApi);
     server.on("/api/errors", HTTP_GET, handleErrorsApi);
+    server.on("/api/errors/recent", HTTP_GET, handleErrorsRecentApi);
+    server.on("/api/alarms", HTTP_GET, handleAlarmsApi);
+    server.on("/api/alarms/clear", HTTP_POST, handleClearAlarmsApi);
+    server.on("/api/schedule", HTTP_GET, handleScheduleGetApi);
+    server.on("/api/schedule", HTTP_POST, handleSchedulePostApi);
+    server.on("/api/time", HTTP_POST, handleTimePostApi);
     server.on("/api/errors/archive.txt", HTTP_GET, handleErrorsArchiveTxt);
     server.on("/api/errors/clear", HTTP_POST, handleClearErrorsApi);
     server.on("/api/set", HTTP_POST, handleSetApi);
@@ -1643,10 +1831,10 @@ void setup() {
 
     // Wyłączamy UART0, aby logi systemowe ESP-IDF (wifi/ble) nie zaśmiecały pinu GPIO21
     Serial0.end();
-    // ESP32 HardwareSerial1 z dedykowanym sprzętowym buforem FIFO 512B
-    techSerial.setRxBufferSize(512);
+    // ESP32 HardwareSerial1 z dedykowanym sprzętowym buforem FIFO 1024B
+    techSerial.setRxBufferSize(1024);
     techSerial.begin(9600, SERIAL_8N1, TECH_RX_PIN, TECH_TX_PIN, TECH_SERIAL_INVERT);
-    Serial.printf("[TECH] Sprzętowy UART1 na pinach RX: %d (GPIO20), TX: %d (GPIO21), bufor FIFO 512B, invert: %s\n",
+    Serial.printf("[TECH] Sprzętowy UART1 na pinach RX: %d (GPIO20), TX: %d (GPIO21), bufor FIFO 1024B, invert: %s\n",
                   TECH_RX_PIN, TECH_TX_PIN, TECH_SERIAL_INVERT ? "true" : "false");
 
     WiFi.onEvent(onWiFiEvent);
@@ -1666,9 +1854,10 @@ void setup() {
 #endif
     if (fsReady) {
         loadBoilerSettings();
+        loadSchedule();
         emulateRoomReg = boilerSettings.emulateReg;
         flashErrorsBytes = calcFlashErrorBytes();
-        Serial.printf("[FS] LittleFS gotowy, zapisane archiwum CRC: %u B\n", flashErrorsBytes);
+        Serial.printf("[FS] LittleFS gotowy, zapisane archiwum CRC: %lu B\n", (unsigned long)flashErrorsBytes);
     } else {
         Serial.println("[FS] Ostrzeżenie: nie udało się zamontować LittleFS");
     }
@@ -1684,81 +1873,7 @@ void setup() {
     }
 
 #if defined(ESP32)
-    firebaseSync.configure(boilerSettings.cloudEnabled, boilerSettings.fbUrl, boilerSettings.fbSecret);
-    mqttSync.configure(boilerSettings.mqttEnabled, boilerSettings.mqttHost, boilerSettings.mqttPort,
-                       boilerSettings.mqttTls, boilerSettings.mqttUser, boilerSettings.mqttPass,
-                       boilerSettings.mqttPrefix);
-    xTaskCreate([](void *) {
-        uint32_t lastFbHistMs = 0;
-        for (;;) {
-            vTaskDelay(pdMS_TO_TICKS(500));
-            if (otaInProgress || !firebaseSync.isEnabled() || WiFi.status() != WL_CONNECTED ||
-                bleSensor.getIsScanning() || ESP.getFreeHeap() < 48000) {
-                continue;
-            }
-            uint32_t nowMs = millis();
-            if (firebaseSync.shouldPollCmd(nowMs)) {
-                String cmdJson;
-                uint32_t seq = 0;
-                if (firebaseSync.pollCommand(cmdJson, seq)) {
-                    Serial.printf("[FIREBASE] Odebrano zdalny rozkaz (seq=%lu): %s\n", (unsigned long)seq, cmdJson.c_str());
-                    auto hasArgFn = [&cmdJson](const char *name) -> bool {
-                        String key = "\"" + String(name) + "\"";
-                        return cmdJson.indexOf(key) >= 0;
-                    };
-                    auto getArgFn = [&cmdJson](const char *name) -> String {
-                        String key = "\"" + String(name) + "\"";
-                        int idx = cmdJson.indexOf(key);
-                        if (idx < 0) return "";
-                        int colon = cmdJson.indexOf(':', idx + key.length());
-                        if (colon < 0) return "";
-                        int start = colon + 1;
-                        while (start < (int)cmdJson.length() && (cmdJson[start] == ' ' || cmdJson[start] == '\t')) start++;
-                        if (start >= (int)cmdJson.length()) return "";
-                        if (cmdJson[start] == '"') {
-                            int endQ = cmdJson.indexOf('"', start + 1);
-                            return (endQ > start) ? cmdJson.substring(start + 1, endQ) : "";
-                        }
-                        int endPos = start;
-                        while (endPos < (int)cmdJson.length() && cmdJson[endPos] != ',' && cmdJson[endPos] != '}' && cmdJson[endPos] != ' ') {
-                            endPos++;
-                        }
-                        return cmdJson.substring(start, endPos);
-                    };
-                    {
-                        StateLock lock(250);
-                        applySetParams(hasArgFn, getArgFn);
-                    }
-                    firebaseSync.markCommandAcked(seq);
-                    firebaseSync.forceImmediatePush();
-                }
-            }
-            if (firebaseSync.shouldPush(millis())) {
-                String stJson;
-                {
-                    StateLock lock(200);
-                    stJson = buildStatusJson();
-                }
-                firebaseSync.pushStatus(stJson);
-            }
-            if (boilerSettings.fbHistIntervalMin > 0) {
-                uint32_t intervalMs = (uint32_t)boilerSettings.fbHistIntervalMin * 60000UL;
-                if (lastFbHistMs == 0 || (millis() - lastFbHistMs >= intervalMs)) {
-                    BleSensorData bSnap;
-                    float bTemp = -99.9f;
-                    {
-                        StateLock lock(200);
-                        bleSensor.getDataCopy(bSnap);
-                        bTemp = parser.data.tempCO;
-                    }
-                    if (bSnap.isConnected) {
-                        lastFbHistMs = millis();
-                        firebaseSync.pushHistoryPoint(bSnap.temperature, bSnap.humidity, bTemp);
-                    }
-                }
-            }
-        }
-    }, "firebaseTask", 6144, nullptr, 1, nullptr);
+    configTzTime("CET-1CEST,M3.5.0,M10.5.0/3", "pool.ntp.org", "time.nist.gov");
     if (boilerSettings.bleEnabled) {
         bleSensor.init(boilerSettings.bleMac);
         bleSensor.setIntervalMin(boilerSettings.bleIntervalMin);
@@ -1799,8 +1914,8 @@ void pollTechSerial() {
         // Przekazanie bajtu do analizatora protokołu
         if (parser.processByte(b)) {
             // Krótki log na USB Serial (bez drukowania całego 400-bajtowego HEX, aby nie blokować pętli!)
-            Serial.printf("[TECH RX #%u ADDR:%04X]\n",
-                          parser.data.frameCount,
+            Serial.printf("[TECH RX #%lu ADDR:%04X]\n",
+                          (unsigned long)parser.data.frameCount,
                           parser.data.lastAddr);
 
             uint32_t now = millis();
@@ -1863,16 +1978,8 @@ void loop() {
         pollTechSerial();
     }
 
-    // 2. Wysłanie zaplanowanych bezpośrednich rozkazów do kotła (priorytet przed odpowiedzią statusową)
-    {
-        StateLock lock(50);
-        executePendingCommands();
-    }
-
-    // 3. Automatyczna odpowiedź regulatora pokojowego TECH (likwiduje alarm "Brak transmisji")
+    // 2. Automatyczna odpowiedź regulatora pokojowego TECH (najwyższy priorytet przed innymi rozkazami)
     if (needRoomRegReply && millis() >= nextRoomRegReplyTime) {
-        needRoomRegReply = false;
-
         bool canSend = false;
         uint8_t txBuf[64];
         size_t len = 0;
@@ -1880,73 +1987,86 @@ void loop() {
 
         {
             StateLock lock(50);
-            if (techSerial.available() > 0 || parser.inFrame || millis() < lastTxEndTime) {
-                Serial.println("[TECH BUS COLLISION PREVENTED] Anulowano TX regulatora z powodu aktywności na linii RX");
+            if (!lock.locked) {
+                // Muteks chwilowo zajęty przez AsyncWebServer — spróbujemy w kolejnym obiegu loop()
+            } else if (millis() < lastTxEndTime) {
+                nextRoomRegReplyTime = lastTxEndTime + 2;
             } else {
-                int coToSend = -1;
-                if (targetCOSet > 0) {
-                    if (parser.data.isConnected && (int)parser.data.tempCOSet == targetCOSet) {
-                        Serial.printf("[TECH SYNC] Kocioł potwierdził zadaną CO=%d°C\n", targetCOSet);
-                        targetCOSet = -1;
-                    } else if (millis() > targetCOExpiry) {
-                        Serial.printf("[TECH TIMEOUT] Wygasł czas oczekiwania na CO=%d°C\n", targetCOSet);
-                        targetCOSet = -1;
-                    } else {
-                        coToSend = targetCOSet;
-                    }
+                if (techSerial.available() > 0) {
+                    pollTechSerial();
                 }
-
-                int cwuToSend = -1;
-                if (targetCWUSet > 0) {
-                    if (parser.data.isConnected && (int)parser.data.tempCWUSet == targetCWUSet) {
-                        Serial.printf("[TECH SYNC] Kocioł potwierdził zadaną CWU=%d°C\n", targetCWUSet);
-                        targetCWUSet = -1;
-                    } else if (millis() > targetCWUExpiry) {
-                        Serial.printf("[TECH TIMEOUT] Wygasł czas oczekiwania na CWU=%d°C\n", targetCWUSet);
-                        targetCWUSet = -1;
-                    } else {
-                        cwuToSend = targetCWUSet;
+                if (needRoomRegReply && millis() < nextRoomRegReplyTime) {
+                    // pollTechSerial() odebrał świeże zapytanie i wyznaczył nowe okno opóźnienia międzyramkowego
+                } else if (parser.inFrame) {
+                    needRoomRegReply = false;
+                    Serial.println("[TECH BUS COLLISION PREVENTED] Anulowano TX regulatora — kocioł rozpoczął nową ramkę");
+                } else {
+                    needRoomRegReply = false;
+                    int coToSend = -1;
+                    if (targetCOSet > 0) {
+                        if (parser.data.isConnected && (int)parser.data.tempCOSet == targetCOSet) {
+                            Serial.printf("[TECH SYNC] Kocioł potwierdził zadaną CO=%d°C\n", targetCOSet);
+                            targetCOSet = -1;
+                        } else if (millis() > targetCOExpiry) {
+                            Serial.printf("[TECH TIMEOUT] Wygasł czas oczekiwania na CO=%d°C\n", targetCOSet);
+                            targetCOSet = -1;
+                        } else {
+                            coToSend = targetCOSet;
+                        }
                     }
-                }
 
-                int valve1ToSend = -1;
-                if (targetValve1Set > 0) {
-                    if (parser.data.isConnected && (int)parser.data.tempZawor1Set == targetValve1Set) {
-                        Serial.printf("[TECH SYNC] Kocioł potwierdził zadaną Zaworu 1=%d°C\n", targetValve1Set);
-                        targetValve1Set = -1;
-                    } else if (millis() > targetValve1Expiry) {
-                        Serial.printf("[TECH TIMEOUT] Wygasł czas oczekiwania na Zawór 1=%d°C\n", targetValve1Set);
-                        targetValve1Set = -1;
-                    } else {
-                        valve1ToSend = targetValve1Set;
+                    int cwuToSend = -1;
+                    if (targetCWUSet > 0) {
+                        if (parser.data.isConnected && (int)parser.data.tempCWUSet == targetCWUSet) {
+                            Serial.printf("[TECH SYNC] Kocioł potwierdził zadaną CWU=%d°C\n", targetCWUSet);
+                            targetCWUSet = -1;
+                        } else if (millis() > targetCWUExpiry) {
+                            Serial.printf("[TECH TIMEOUT] Wygasł czas oczekiwania na CWU=%d°C\n", targetCWUSet);
+                            targetCWUSet = -1;
+                        } else {
+                            cwuToSend = targetCWUSet;
+                        }
                     }
-                }
 
-                int pumpModeToSend = -1;
-                if (targetPumpMode >= 0) {
-                    if (parser.data.isConnected && parser.data.trybPomp == (uint8_t)targetPumpMode) {
-                        Serial.printf("[TECH SYNC] Kocioł potwierdził tryb pomp: %d\n", targetPumpMode);
-                        targetPumpMode = -1;
-                    } else if (millis() > targetPumpModeExpiry) {
-                        Serial.printf("[TECH TIMEOUT] Wygasł czas oczekiwania na tryb pomp: %d\n", targetPumpMode);
-                        targetPumpMode = -1;
-                    } else {
-                        pumpModeToSend = targetPumpMode;
+                    int valve1ToSend = -1;
+                    if (targetValve1Set > 0) {
+                        if (parser.data.isConnected && (int)parser.data.tempZawor1Set == targetValve1Set) {
+                            Serial.printf("[TECH SYNC] Kocioł potwierdził zadaną Zaworu 1=%d°C\n", targetValve1Set);
+                            targetValve1Set = -1;
+                        } else if (millis() > targetValve1Expiry) {
+                            Serial.printf("[TECH TIMEOUT] Wygasł czas oczekiwania na Zawór 1=%d°C\n", targetValve1Set);
+                            targetValve1Set = -1;
+                        } else {
+                            valve1ToSend = targetValve1Set;
+                        }
                     }
-                }
 
-                len = TechProtocolParser::buildRoomRegulatorResponse(
-                    txBuf,
-                    (uint16_t)(virtualRoomTemp * 10.0f),
-                    (uint16_t)(virtualRoomTempSet * 10.0f),
-                    coToSend,
-                    cwuToSend,
-                    activeMasterAddr,
-                    valve1ToSend,
-                    pumpModeToSend
-                );
-                logAddr = activeMasterAddr;
-                canSend = true;
+                    int pumpModeToSend = -1;
+                    if (targetPumpMode >= 0) {
+                        if (parser.data.isConnected && parser.data.trybPomp == (uint8_t)targetPumpMode) {
+                            Serial.printf("[TECH SYNC] Kocioł potwierdził tryb pomp: %d\n", targetPumpMode);
+                            targetPumpMode = -1;
+                        } else if (millis() > targetPumpModeExpiry) {
+                            Serial.printf("[TECH TIMEOUT] Wygasł czas oczekiwania na tryb pomp: %d\n", targetPumpMode);
+                            targetPumpMode = -1;
+                        } else {
+                            pumpModeToSend = targetPumpMode;
+                        }
+                    }
+
+                    len = TechProtocolParser::buildRoomRegulatorResponse(
+                        txBuf,
+                        (uint16_t)(virtualRoomTemp * 10.0f),
+                        (uint16_t)(virtualRoomTempSet * 10.0f),
+                        coToSend,
+                        cwuToSend,
+                        activeMasterAddr,
+                        valve1ToSend,
+                        pumpModeToSend
+                    );
+                    logAddr = activeMasterAddr;
+                    canSend = true;
+                }
             }
         }
 
@@ -1964,20 +2084,30 @@ void loop() {
         }
     }
 
-    // 4. Automatyczna odpowiedź modułu Ethernet (likwiduje błąd modułu internetowego)
+    // 3. Automatyczna odpowiedź modułu Ethernet (likwiduje błąd modułu internetowego)
     if (needEthernetReply && millis() >= nextEthernetReplyTime) {
-        needEthernetReply = false;
         bool canSend = false;
         uint8_t txBuf[16];
         size_t len = 0;
 
         {
             StateLock lock(50);
-            if (techSerial.available() > 0 || parser.inFrame || millis() < lastTxEndTime) {
-                Serial.println("[TECH BUS COLLISION PREVENTED] Anulowano TX Ethernet z powodu aktywności na linii RX");
+            if (!lock.locked) {
+                // Ponowienie w kolejnym obiegu loop()
+            } else if (millis() < lastTxEndTime) {
+                nextEthernetReplyTime = lastTxEndTime + 2;
             } else {
-                len = TechProtocolParser::buildEthernetBootstrapResponse(txBuf);
-                canSend = true;
+                if (techSerial.available() > 0) {
+                    pollTechSerial();
+                }
+                if (parser.inFrame) {
+                    needEthernetReply = false;
+                    Serial.println("[TECH BUS COLLISION PREVENTED] Anulowano TX Ethernet — kocioł rozpoczął nową ramkę");
+                } else {
+                    needEthernetReply = false;
+                    len = TechProtocolParser::buildEthernetBootstrapResponse(txBuf);
+                    canSend = true;
+                }
             }
         }
 
@@ -1988,6 +2118,14 @@ void loop() {
                 logTxFrame(TECH_ADDR_ETHERNET, "[TX ETHERNET] ", txBuf, len);
             }
             Serial.printf("[TECH TX ETHERNET %uB]\n", len);
+        }
+    }
+
+    // 4. Wysłanie zaplanowanych bezpośrednich rozkazów do kotła (po obsłudze odpowiedzi statusowych)
+    if (!needRoomRegReply && !needEthernetReply) {
+        StateLock lock(50);
+        if (lock.locked) {
+            executePendingCommands();
         }
     }
 
@@ -2034,90 +2172,34 @@ void loop() {
     if (!otaInProgress) {
         runSystemWatchdogs(millis());
     }
-    // 7b. Zarządzanie połączeniem WiFi STA (Firebase działa asynchronicznie w firebaseTask)
+    // 7b. Zarządzanie połączeniem z domowym WiFi STA (jednocześnie z aktywnym Access Pointem WIFI_AP_STA)
     if (pendingWifiApplyMs > 0 && millis() >= pendingWifiApplyMs) {
         pendingWifiApplyMs = 0;
         connectHomeWiFi();
     }
-    if (!otaInProgress && boilerSettings.wifiStaEnabled && WiFi.status() == WL_CONNECTED && WiFi.getMode() == WIFI_AP_STA && WiFi.softAPgetStationNum() == 0) {
-        dnsServer.stop();
-        WiFi.softAPdisconnect(true);
-        WiFi.mode(WIFI_STA);
-        apRunning = false;
-        Serial.printf("[WIFI] Połączono z '%s' (%s) — wyłączono SoftAP dla oszczędności RAM (free=%lu B)\n",
-                      boilerSettings.wifiSsid, WiFi.localIP().toString().c_str(), (unsigned long)ESP.getFreeHeap());
-    }
     static uint32_t lastStaRetryMs = 0;
-    if (!otaInProgress && boilerSettings.wifiStaEnabled && strlen(boilerSettings.wifiSsid) > 0 && WiFi.status() != WL_CONNECTED && WiFi.softAPgetStationNum() == 0) {
-        if (millis() - lastStaRetryMs >= 30000UL) {
+    if (!otaInProgress && boilerSettings.wifiStaEnabled && strlen(boilerSettings.wifiSsid) > 0 && WiFi.status() != WL_CONNECTED) {
+        if (millis() - lastStaRetryMs >= 60000UL) {
             lastStaRetryMs = millis();
             Serial.printf("[WIFI STA] Ponowna próba połączenia z '%s'...\n", boilerSettings.wifiSsid);
+            WiFi.disconnect(false);
+            delay(20);
             WiFi.begin(boilerSettings.wifiSsid, boilerSettings.wifiPass);
-        }
-    }
-    // 7c. Synchronizacja z brokerem MQTT (gdy podłączony do domowego WiFi)
-    if (!otaInProgress) {
-        bool staOk = (WiFi.status() == WL_CONNECTED);
-        mqttSync.loop(staOk);
-        if (mqttSync.hasPendingCommand()) {
-            String cmdJson = mqttSync.takePendingCommand();
-            auto hasArgFn = [&cmdJson](const char *name) -> bool {
-                String key = "\"" + String(name) + "\"";
-                return cmdJson.indexOf(key) >= 0;
-            };
-            auto getArgFn = [&cmdJson](const char *name) -> String {
-                String key = "\"" + String(name) + "\"";
-                int idx = cmdJson.indexOf(key);
-                if (idx < 0) return "";
-                int colon = cmdJson.indexOf(':', idx + key.length());
-                if (colon < 0) return "";
-                int start = colon + 1;
-                while (start < (int)cmdJson.length() && (cmdJson[start] == ' ' || cmdJson[start] == '\t')) start++;
-                if (start >= (int)cmdJson.length()) return "";
-                if (cmdJson[start] == '"') {
-                    int endQ = cmdJson.indexOf('"', start + 1);
-                    return (endQ > start) ? cmdJson.substring(start + 1, endQ) : "";
-                }
-                int endPos = start;
-                while (endPos < (int)cmdJson.length() && cmdJson[endPos] != ',' && cmdJson[endPos] != '}' && cmdJson[endPos] != ' ') {
-                    endPos++;
-                }
-                return cmdJson.substring(start, endPos);
-            };
-            {
-                StateLock lock(200);
-                applySetParams(hasArgFn, getArgFn);
-            }
-            if (mqttSync.isConnected()) {
-                String stJson;
-                {
-                    StateLock lock(200);
-                    stJson = buildStatusJson();
-                }
-                mqttSync.publishStatus(stJson);
-            }
-        }
-        static uint32_t lastMqttPushMs = 0;
-        if (mqttSync.isConnected() && (lastMqttPushMs == 0 || (millis() - lastMqttPushMs >= 15000UL))) {
-            lastMqttPushMs = millis();
-            String stJson;
-            {
-                StateLock lock(200);
-                stJson = buildStatusJson();
-            }
-            mqttSync.publishStatus(stJson);
         }
     }
 #endif
 
-    // 8. Cykliczny watchdog połączenia z kotłem
+    // 8. Cykliczny watchdog połączenia z kotłem i ewaluacja harmonogramu
     static uint32_t lastCheck = 0;
     if (millis() - lastCheck > 5000) {
         lastCheck = millis();
         StateLock lock(50);
-        if (parser.data.isConnected && (millis() - parser.data.lastFrameTime > 10000)) {
-            parser.data.isConnected = false;
-            Serial.println("[TECH WARN] Brak ramek od kotła przez ponad 10 sekund.");
+        if (lock.locked) {
+            if (parser.data.isConnected && (millis() - parser.data.lastFrameTime > 10000)) {
+                parser.data.isConnected = false;
+                Serial.println("[TECH WARN] Brak ramek od kotła przez ponad 10 sekund.");
+            }
+            applyScheduleNow(false);
         }
     }
 
